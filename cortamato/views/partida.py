@@ -14,40 +14,28 @@ def _tabela_participantes(participantes: list[dict], ao_cancelar) -> ft.Control:
 
     linhas = []
     for item in participantes:
-        linhas.append(
-            ft.DataRow(
-                cells=[
-                    ft.DataCell(ft.Text(str(item["dorsal"]), size=12,
-                                        weight=ft.FontWeight.BOLD)),
-                    ft.DataCell(ft.Text(item["aluno"], size=12)),
-                    ft.DataCell(ft.Text(item["numero"] or "—", size=12)),
-                    ft.DataCell(ft.Text(item["turma"] or "—", size=12)),
-                    ft.DataCell(ft.Text(item["escalao"] or "—", size=12)),
-                    ft.DataCell(ft.Text({"entregue": "Entregue", "desistente": "Desistente",
-                                         "desclassificado": "Desclassificado",
-                                         "pendente": "Pendente"}.get(item["estado"], item["estado"]),
-                                        size=12)),
-                    ft.DataCell(ft.IconButton(
-                        icon=ft.Icons.DELETE_OUTLINE,
-                        tooltip="Cancelar participação",
-                        icon_size=16,
-                        on_click=lambda _e, pid=item["participacao_id"]: ao_cancelar(pid),
-                    )),
-                ]
-            )
-        )
+        linhas.append([
+            ft.Text(str(item["dorsal"]), size=12, weight=ft.FontWeight.BOLD),
+            item["aluno"],
+            item["numero"] or "—",
+            item["turma"] or "—",
+            item["escalao"] or "—",
+            {"entregue": "Entregue", "desistente": "Desistente",
+             "desclassificado": "Desclassificado",
+             "pendente": "Pendente"}.get(item["estado"], item["estado"]),
+            ft.IconButton(
+                icon=ft.Icons.DELETE_OUTLINE,
+                tooltip="Cancelar participação",
+                icon_size=16,
+                on_click=lambda _e, pid=item["participacao_id"]: ao_cancelar(pid),
+            ),
+        ])
 
-    return ft.Row([
-        ft.DataTable(
-            columns=[ft.DataColumn(ft.Text(coluna, size=12, weight=ft.FontWeight.BOLD,
-                                           color="#FFFFFF"))
-                     for coluna in ["Dorsal", "Nome", "Nº", "Turma", "Escalão",
-                                    "Estado", ""]],
-            rows=linhas,
-            heading_row_color=common.VERDE,
-            column_spacing=18,
-        )
-    ], scroll=ft.ScrollMode.AUTO)
+    return common.tabela_expandida(
+        ["Dorsal", "Nome", "Nº", "Turma", "Escalão", "Estado", ""],
+        linhas,
+        pesos=[1, 3, 1, 1.2, 1.6, 1.8, 0.8],
+    )
 
 
 def construir(app) -> ft.Control:
@@ -58,16 +46,18 @@ def construir(app) -> ft.Control:
     sem_dorsal = controlador.inscritos_sem_dorsal()
 
     proximo = controlador.proximo_dorsal()
-    campo_dorsal = common.campo("Dorsal a entregar", str(proximo), 180)
+    campo_dorsal = common.campo("Dorsal a entregar", str(proximo), None, expand=1)
     seletor_inscrito = common.menu_suspenso(
         "Inscrito sem dorsal",
         [(item["inscricao_id"],
           f"{item['aluno']} — {item['numero'] or 's/n'} ({item['turma'] or 'sem turma'} · "
           f"{item['escalao'] or 'sem escalão'})")
          for item in sem_dorsal],
-        largura=520,
+        largura=None,
+        expand=1,
     )
-    campo_leitura = common.campo("Leitura do QRCode do cartão de aluno (opcional)", "", 360)
+    campo_leitura = common.campo("Leitura do QRCode do cartão de aluno (opcional)", "",
+                                 None, expand=1)
 
     def entregar(_evento):
         try:
@@ -146,7 +136,7 @@ def construir(app) -> ft.Control:
             f"Próximo dorsal disponível: {proximo}. O sistema associa o dorsal ao cartão de "
             "aluno, permitindo depois a leitura automática na meta."
         ),
-        ft.Row([seletor_inscrito], wrap=True),
+        ft.Row([seletor_inscrito]),
         ft.Row([campo_dorsal, common.botao("Entregar dorsal", entregar,
                                            icone=ft.Icons.CONFIRMATION_NUMBER)]),
         common.separador(),
@@ -163,26 +153,42 @@ def construir(app) -> ft.Control:
         ),
     )
 
+    tabela_participantes = _tabela_participantes(participantes, cancelar)
     bloco_lista_geral = common.cartao(
         ft.Text(f"Participantes com dorsal ({len(participantes)})", size=15,
                 weight=ft.FontWeight.BOLD),
-        _tabela_participantes(participantes, cancelar),
+        common.painel(tabela_participantes) if not app.mov else tabela_participantes,
+        expandir=not app.mov,
     )
 
     bloco_listas = common.cartao(
         ft.Text("Listas de partida", size=15, weight=ft.FontWeight.BOLD),
         ft.Row([seletor_grupo]), area_lista,
+        expandir=not app.mov,
     )
 
-    vista = ft.Column(
-        [common.titulo("Secretariado de partida"),
-         bloco_entrega,
-         bloco_lista_geral,
-         bloco_listas],
-        spacing=14,
-        scroll=ft.ScrollMode.AUTO,
-        expand=True,
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-    )
+    titulo = common.titulo("Secretariado de partida")
+    if app.mov:
+        vista = common.pagina(
+            titulo, bloco_entrega, bloco_lista_geral, bloco_listas,
+            mov=True, espacamento=14,
+        )
+    else:
+        # Entrega e listas à esquerda; a lista de dorsais ocupa a altura toda
+        # à direita e rola dentro do cartão.
+        area_lista.expand = True
+        area_lista.scroll = ft.ScrollMode.AUTO
+        bloco_lista_geral.expand = 3
+        coluna_esquerda = ft.Column([bloco_entrega, bloco_listas], expand=2, spacing=12)
+        vista = common.pagina(
+            titulo,
+            ft.Row(
+                [coluna_esquerda, bloco_lista_geral],
+                expand=True,
+                spacing=14,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+            espacamento=14,
+        )
     mostrar_lista()
     return vista

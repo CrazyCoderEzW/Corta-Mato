@@ -62,15 +62,24 @@ def construir(app) -> ft.Control:
         if ultima else "Ainda não foram registadas chegadas."
     )
 
+    indicadores = ft.ResponsiveRow(
+        [
+            common.indicador("Próxima ordem", resumo["ordem_seguinte"], ft.Icons.TIMER,
+                             col={"xs": 6, "sm": 4, "md": 2}),
+            common.indicador("Chegadas", resumo["chegadas"], ft.Icons.FLAG,
+                             col={"xs": 6, "sm": 4, "md": 2}),
+            common.indicador("Participantes", resumo["participantes"],
+                             ft.Icons.DIRECTIONS_RUN, col={"xs": 6, "sm": 4, "md": 2}),
+            common.indicador("Desistências", resumo["desistentes"], ft.Icons.PERSON_OFF,
+                             col={"xs": 6, "sm": 4, "md": 2}),
+            common.indicador("Desclassificados", resumo["desclassificados"],
+                             ft.Icons.BLOCK, col={"xs": 6, "sm": 4, "md": 2}),
+        ],
+        spacing=12,
+        run_spacing=12,
+    )
+
     bloco_registo = common.cartao(
-        ft.Row([
-            common.indicador("Próxima ordem", resumo["ordem_seguinte"], ft.Icons.TIMER),
-            common.indicador("Chegadas", resumo["chegadas"], ft.Icons.FLAG),
-            common.indicador("Participantes", resumo["participantes"], ft.Icons.DIRECTIONS_RUN),
-            common.indicador("Desistências", resumo["desistentes"], ft.Icons.PERSON_OFF),
-            common.indicador("Desclassificados", resumo["desclassificados"], ft.Icons.BLOCK),
-        ], wrap=True, spacing=12),
-        common.separador(),
         ft.Text("Registo de chegadas", size=15, weight=ft.FontWeight.BOLD),
         common.subtitulo(
             "O registo é feito pela leitura do dorsal no funil de meta. "
@@ -121,37 +130,28 @@ def construir(app) -> ft.Control:
     if chegadas:
         linhas = []
         for item in chegadas:
-            linhas.append(
-                ft.DataRow(cells=[
-                    ft.DataCell(ft.Text(str(item["ordem"]), size=12,
-                                        weight=ft.FontWeight.BOLD)),
-                    ft.DataCell(ft.Text(str(item["dorsal"]), size=12)),
-                    ft.DataCell(ft.Text(item["aluno"], size=12)),
-                    ft.DataCell(ft.Text(item["turma"] or "—", size=12)),
-                    ft.DataCell(ft.Text(item["escalao"] or "—", size=12)),
-                    ft.DataCell(ft.Text(item["hora"], size=11)),
-                    ft.DataCell(ft.Text("QRCode" if item["metodo"] == "qr" else "Manual",
-                                        size=11)),
-                    ft.DataCell(ft.IconButton(
-                        icon=ft.Icons.EDIT,
-                        tooltip="Corrigir ordem",
-                        icon_size=16,
-                        on_click=lambda _e, cid=item["chegada_id"], pos=item["ordem"]:
-                            abrir_correcao(cid, pos),
-                    )),
-                ])
-            )
-        tabela_chegadas: ft.Control = ft.Row([
-            ft.DataTable(
-                columns=[ft.DataColumn(ft.Text(coluna, size=12,
-                                               weight=ft.FontWeight.BOLD, color="#FFFFFF"))
-                         for coluna in ["Ord.", "Dorsal", "Nome", "Turma", "Escalão",
-                                        "Hora", "Método", ""]],
-                rows=linhas,
-                heading_row_color=common.VERDE,
-                column_spacing=18,
-            )
-        ], scroll=ft.ScrollMode.AUTO)
+            linhas.append([
+                ft.Text(str(item["ordem"]), size=12, weight=ft.FontWeight.BOLD),
+                str(item["dorsal"]),
+                item["aluno"],
+                item["turma"] or "—",
+                item["escalao"] or "—",
+                item["hora"],
+                "QRCode" if item["metodo"] == "qr" else "Manual",
+                ft.IconButton(
+                    icon=ft.Icons.EDIT,
+                    tooltip="Corrigir ordem",
+                    icon_size=16,
+                    on_click=lambda _e, cid=item["chegada_id"], pos=item["ordem"]:
+                        abrir_correcao(cid, pos),
+                ),
+            ])
+        tabela_chegadas: ft.Control = common.tabela_expandida(
+            ["Ord.", "Dorsal", "Nome", "Turma", "Escalão", "Hora", "Método", ""],
+            linhas,
+            pesos=[0.8, 1, 3, 1.2, 1.6, 1.2, 1.2, 0.8],
+            densa=True,
+        )
     else:
         tabela_chegadas = common.aviso("Sem chegadas registadas.")
 
@@ -216,12 +216,22 @@ def construir(app) -> ft.Control:
         ft.Row([common.botao("Repor participante", repor, principal=False,
                              icone=ft.Icons.RESTORE)]),
         common.separador(),
-        common.tabela(
-            ["Tipo", "Dorsal", "Nome", "Turma", "Motivo", "Hora"],
-            [[item["tipo"].capitalize(), item["dorsal"], item["aluno"],
-              item["turma"] or "—", item["motivo"] or "—", item["hora"]]
-             for item in ocorrencias],
-        ) if ocorrencias else common.aviso("Sem ocorrências registadas."),
+        common.painel(
+            common.tabela(
+                ["Tipo", "Dorsal", "Nome", "Turma", "Motivo", "Hora"],
+                [[item["tipo"].capitalize(), item["dorsal"], item["aluno"],
+                  item["turma"] or "—", item["motivo"] or "—", item["hora"]]
+                 for item in ocorrencias],
+            ) if ocorrencias else common.aviso("Sem ocorrências registadas.")
+        ) if not app.mov else (
+            common.tabela(
+                ["Tipo", "Dorsal", "Nome", "Turma", "Motivo", "Hora"],
+                [[item["tipo"].capitalize(), item["dorsal"], item["aluno"],
+                  item["turma"] or "—", item["motivo"] or "—", item["hora"]]
+                 for item in ocorrencias],
+            ) if ocorrencias else common.aviso("Sem ocorrências registadas.")
+        ),
+        expandir=not app.mov,
     )
 
     # ------------------------------------------------------------------
@@ -313,17 +323,37 @@ def construir(app) -> ft.Control:
         common.subtitulo("Chegadas acumuladas ao longo do tempo, na ordem registada."),
         grafico,
         nota_final,
+        expandir=not app.mov,
     )
 
-    return ft.Column(
-        [common.titulo("Secretariado de meta"),
-         bloco_registo,
-         cartao_grafico,
-         common.cartao(ft.Text(f"Chegadas registadas ({len(chegadas)})", size=15,
-                               weight=ft.FontWeight.BOLD), tabela_chegadas),
-         bloco_ocorrencias],
-        spacing=14,
-        scroll=ft.ScrollMode.AUTO,
-        expand=True,
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    cartao_chegadas = common.cartao(
+        ft.Text(f"Chegadas registadas ({len(chegadas)})", size=15,
+                weight=ft.FontWeight.BOLD),
+        common.painel(tabela_chegadas) if not app.mov else tabela_chegadas,
+        expandir=not app.mov,
+    )
+
+    titulo = common.titulo("Secretariado de meta")
+    if app.mov:
+        return common.pagina(
+            titulo, indicadores, bloco_registo, cartao_grafico, cartao_chegadas,
+            bloco_ocorrencias, mov=True, espacamento=14,
+        )
+
+    # Registo e gráfico à esquerda; as duas listas (chegadas e ocorrências)
+    # repartem a altura da direita e rolam dentro do respetivo cartão.
+    cartao_chegadas.expand = 2
+    bloco_ocorrencias.expand = 3
+    coluna_esquerda = ft.Column([bloco_registo, cartao_grafico], expand=2, spacing=12)
+    coluna_direita = ft.Column([cartao_chegadas, bloco_ocorrencias], expand=3, spacing=12)
+    return common.pagina(
+        titulo,
+        indicadores,
+        ft.Row(
+            [coluna_esquerda, coluna_direita],
+            expand=True,
+            spacing=14,
+            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+        ),
+        espacamento=14,
     )

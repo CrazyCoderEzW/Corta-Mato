@@ -113,15 +113,18 @@ def construir(app) -> ft.Control:
                              principal=False)]),
     )
 
-    return ft.Column(
-        [common.titulo("Importações CSV"),
-         bloco_instrucoes,
-         bloco_turmas,
-         bloco_alunos,
-         area_resultados,
-         resumo],
-        spacing=14,
-        scroll=ft.ScrollMode.AUTO,
-        expand=True,
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    titulo = common.titulo("Importações CSV")
+    if app.mov:
+        return common.pagina(
+            titulo, bloco_instrucoes, bloco_turmas, bloco_alunos,
+            area_resultados, resumo, mov=True, espacamento=14,
+        )
+
+    # Os resultados da importação ocupam a altura que sobra e rolam dentro
+    # dessa área; a página fica imóvel.
+    area_resultados.expand = True
+    area_resultados.scroll = ft.ScrollMode.AUTO
+    return common.pagina(
+        titulo, bloco_instrucoes, bloco_turmas, bloco_alunos, area_resultados,
+        resumo, espacamento=14,
     )

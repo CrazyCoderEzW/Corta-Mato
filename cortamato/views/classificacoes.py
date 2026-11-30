@@ -12,13 +12,18 @@ def construir(app) -> ft.Control:
     controlador = app.classificacoes
     estatisticas = controlador.estatisticas()
 
-    indicadores = ft.Row([
-        common.indicador("Participantes", estatisticas["participantes"], ft.Icons.DIRECTIONS_RUN),
-        common.indicador("Chegadas", estatisticas["chegadas"], ft.Icons.FLAG),
-        common.indicador("Desistências", estatisticas["desistentes"], ft.Icons.PERSON_OFF),
-        common.indicador("Desclassificados", estatisticas["desclassificados"], ft.Icons.BLOCK),
-        common.indicador("Concluíram", f"{estatisticas['cobertura']}%", ft.Icons.CHECK_CIRCLE),
-    ], wrap=True, spacing=12)
+    indicadores = ft.ResponsiveRow([
+        common.indicador("Participantes", estatisticas["participantes"],
+                         ft.Icons.DIRECTIONS_RUN, col={"xs": 6, "sm": 4, "md": 2}),
+        common.indicador("Chegadas", estatisticas["chegadas"], ft.Icons.FLAG,
+                         col={"xs": 6, "sm": 4, "md": 2}),
+        common.indicador("Desistências", estatisticas["desistentes"],
+                         ft.Icons.PERSON_OFF, col={"xs": 6, "sm": 4, "md": 2}),
+        common.indicador("Desclassificados", estatisticas["desclassificados"],
+                         ft.Icons.BLOCK, col={"xs": 6, "sm": 4, "md": 2}),
+        common.indicador("Concluíram", f"{estatisticas['cobertura']}%",
+                         ft.Icons.CHECK_CIRCLE, col={"xs": 6, "sm": 4, "md": 2}),
+    ], spacing=12, run_spacing=12)
 
     # ------------------------------------------------------------------
     # Classificação geral
@@ -90,42 +95,72 @@ def construir(app) -> ft.Control:
         if apurados else common.aviso("Ainda não existem apurados definidos.")
     )
 
-    vista = ft.Column(
-        [
-            common.titulo("Classificações"),
+    cartao_geral = common.cartao(
+        ft.Text(f"Classificação geral ({len(geral)})", size=15,
+                weight=ft.FontWeight.BOLD),
+        common.painel(tabela_geral) if not app.mov else tabela_geral,
+        expandir=not app.mov,
+    )
+    cartao_escalao = common.cartao(
+        ft.Text("Classificação por escalão/sexo", size=15, weight=ft.FontWeight.BOLD),
+        ft.Row([seletor_grupo]),
+        area_grupo,
+        expandir=not app.mov,
+    )
+    cartao_coletiva = common.cartao(
+        ft.Text("Classificação coletiva por turma", size=15,
+                weight=ft.FontWeight.BOLD),
+        common.subtitulo(
+            "Soma das posições obtidas nos respetivos escalões/sexo. "
+            "Menor pontuação = melhor classificação."
+        ),
+        common.painel(tabela_coletiva) if not app.mov else tabela_coletiva,
+        expandir=not app.mov,
+    )
+    cartao_apurados = common.cartao(
+        ft.Text("Apurados para a fase seguinte", size=15,
+                weight=ft.FontWeight.BOLD),
+        common.painel(tabela_apurados) if not app.mov else tabela_apurados,
+        expandir=not app.mov,
+    )
+
+    titulo = common.titulo("Classificações")
+    if app.mov:
+        vista = common.pagina(
+            titulo,
+            common.subtitulo(
+                "As classificações são calculadas automaticamente a partir da ordem de chegada, "
+                "excluindo desistências e desclassificações."
+            ),
+            indicadores, cartao_geral, cartao_escalao, cartao_coletiva,
+            cartao_apurados, mov=True, espacamento=14,
+        )
+    else:
+        # Quatro cartões em grelha 2x2; cada tabela rola dentro do seu cartão.
+        area_grupo.expand = True
+        area_grupo.scroll = ft.ScrollMode.AUTO
+        cartao_geral.expand = 3
+        cartao_escalao.expand = 2
+        vista = common.pagina(
+            titulo,
             common.subtitulo(
                 "As classificações são calculadas automaticamente a partir da ordem de chegada, "
                 "excluindo desistências e desclassificações."
             ),
             indicadores,
-            common.cartao(
-                ft.Text(f"Classificação geral ({len(geral)})", size=15,
-                        weight=ft.FontWeight.BOLD),
-                tabela_geral,
+            ft.Row(
+                [cartao_geral, cartao_escalao],
+                expand=True,
+                spacing=14,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
-            common.cartao(
-                ft.Text("Classificação por escalão/sexo", size=15, weight=ft.FontWeight.BOLD),
-                ft.Row([seletor_grupo]), area_grupo,
+            ft.Row(
+                [cartao_coletiva, cartao_apurados],
+                expand=True,
+                spacing=14,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
-            common.cartao(
-                ft.Text("Classificação coletiva por turma", size=15,
-                        weight=ft.FontWeight.BOLD),
-                common.subtitulo(
-                    "Soma das posições obtidas nos respetivos escalões/sexo. "
-                    "Menor pontuação = melhor classificação."
-                ),
-                tabela_coletiva,
-            ),
-            common.cartao(
-                ft.Text("Apurados para a fase seguinte", size=15,
-                        weight=ft.FontWeight.BOLD),
-                tabela_apurados,
-            ),
-        ],
-        spacing=14,
-        scroll=ft.ScrollMode.AUTO,
-        expand=True,
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-    )
+            espacamento=14,
+        )
     mostrar_grupo()
     return vista

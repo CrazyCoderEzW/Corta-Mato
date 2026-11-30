@@ -1,4 +1,4 @@
-"""Vista de configurações da atividade, escalões etários e dados escolares."""
+"""Vista de configurações da atividade e dos escalões etários."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ CHAVES_FORMULARIO = [
     ("apurados_por_escalao", "Apurados por escalão/sexo", {"xs": 6, "sm": 3, "lg": 3}),
     ("pontos_coletiva", "Elementos que pontuam por equipa", {"xs": 6, "sm": 3, "lg": 3}),
     ("email_remetente", "E-mail remetente das comunicações",
-     {"xs": 12, "sm": 12, "md": 12, "lg": 12}),
+     {"xs": 12, "sm": 6, "md": 6, "lg": 4}),
 ]
 
 #: Secções do formulário (título e campos, pela ordem de `CHAVES_FORMULARIO`).
@@ -58,6 +58,7 @@ def construir(app) -> ft.Control:
     # do preenchimento por omissão.
     for item in campos.values():
         alvo = item.campo if isinstance(item, common.CampoData) else item
+        alvo.height = 48
         alvo.fill_color = "#FFFFFF"
         alvo.border = ft.InputBorder.OUTLINE
         alvo.border_color = common.CINZA_BORDA
@@ -77,37 +78,37 @@ def construir(app) -> ft.Control:
 
     colunas_por_chave = {chave: colunas for chave, _r, colunas in CHAVES_FORMULARIO}
 
-    def seccao(titulo: str, chaves: tuple[str, ...]) -> ft.Control:
+    def seccao(titulo: str, chaves: tuple[str, ...], extra=()) -> ft.Control:
         """Título pequeno + grelha de campos dessa secção."""
         celulas = [
             ft.Container(content=controlo(chave), col=colunas_por_chave[chave])
             for chave in chaves
         ]
+        celulas.extend(extra)
         return ft.Column(
             [
                 ft.Text(titulo.upper(), size=10, weight=ft.FontWeight.BOLD,
                         color=common.VERDE_TEXTO),
-                ft.ResponsiveRow(celulas, spacing=12, run_spacing=16),
+                ft.ResponsiveRow(
+                    celulas,
+                    spacing=12,
+                    run_spacing=8,
+                    # Alinhado em baixo para o botão ficar à altura do campo
+                    # de e-mail, e não à altura do rótulo dele.
+                    vertical_alignment=ft.CrossAxisAlignment.END if extra else None,
+                ),
             ],
             spacing=8,
             tight=True,
         )
 
-    # Barra de ações: dica à esquerda, botão encostado à direita.
+    # Botão guardar na linha do e-mail (que é mais estreito), aproveitando a
+    # largura que fica livre ao lado dele.
     barra_acoes = ft.Container(
-        content=ft.Row(
-            [
-                ft.Text("As alterações ficam disponíveis de imediato em toda a prova.",
-                        size=11, color=common.TEXTO_SUAVE, expand=True),
-                common.botao("Guardar configuração", guardar_atividade,
+        content=common.botao("Guardar configuração", guardar_atividade,
                              icone=ft.Icons.SAVE),
-            ],
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        bgcolor=common.CINZA_SUAVE,
-        border=ft.border.all(1, common.CINZA_BORDA),
-        border_radius=12,
-        padding=ft.padding.symmetric(horizontal=14, vertical=10),
+        col={"xs": 12, "sm": 6, "md": 6, "lg": 8},
+        alignment=ft.Alignment(-1, 1),
     )
 
     bloco_atividade = common.cartao(
@@ -115,10 +116,11 @@ def construir(app) -> ft.Control:
         common.subtitulo(
             "Informação usada no painel, nos dorsais, nas classificações e nas comunicações."
         ),
-        *[seccao(titulo, chaves) for titulo, chaves in GRUPOS_FORMULARIO],
-        barra_acoes,
-        espacamento=14,
-        preenchimento=16,
+        *[seccao(titulo, chaves,
+                 extra=[barra_acoes] if "email_remetente" in chaves else ())
+          for titulo, chaves in GRUPOS_FORMULARIO],
+        espacamento=10,
+        preenchimento=14,
     )
 
     # ------------------------------------------------------------------
@@ -126,23 +128,27 @@ def construir(app) -> ft.Control:
     # ------------------------------------------------------------------
     escaloes = controlador.listar_escaloes()
     seletor = common.menu_suspenso(
-        "Escalão existente (para editar)",
+        "Escalão existente",
         [(escalao["id"], f"{escalao['designacao']} — {'Masculino' if escalao['sexo'] == 'M' else 'Feminino'}")
          for escalao in escaloes],
-        largura=320,
+        largura=None,
     )
-    campo_designacao = common.campo("Designação", "", 200)
-    campo_sexo = common.menu_suspenso("Sexo", [("M", "Masculino"), ("F", "Feminino")], largura=160)
-    campo_idade_min = common.campo("Idade mínima", "", 130)
-    campo_idade_max = common.campo("Idade máxima", "", 130)
-    campo_apurados = common.campo("Apurados", "6", 110)
+    campo_designacao = common.campo("Designação", "", None)
+    campo_sexo = common.menu_suspenso("Sexo", [("M", "Masculino"), ("F", "Feminino")],
+                                      largura=None)
+    campo_idade_min = common.campo("Idade mínima", "", None)
+    campo_idade_max = common.campo("Idade máxima", "", None)
+    campo_apurados = common.campo("Apurados", "6", None)
     campo_ativo = ft.Checkbox(label="Ativo", value=True)
 
-    # Mesmo tratamento visual dos campos da atividade: sem largura fixa, para
-    # esticarem na grelha, e com fundo branco sobre o cartão.
+    # Fundo branco sobre o cartão e altura comum: o menu suspenso é mais baixo
+    # do que o campo de texto e, sem isto, as caixas da mesma linha não
+    # alinhavam.
     for campo_escalao in (seletor, campo_designacao, campo_sexo,
                           campo_idade_min, campo_idade_max, campo_apurados):
         campo_escalao.width = None
+        campo_escalao.expand = 1
+        campo_escalao.height = 48
         campo_escalao.fill_color = "#FFFFFF"
         campo_escalao.border_color = common.CINZA_BORDA
 
@@ -165,7 +171,7 @@ def construir(app) -> ft.Control:
 
     seletor.on_change = carregar_escalao
 
-    def limpar_escalao(_evento):
+    def limpar_escalao(_evento=None):
         seletor.value = None
         campo_designacao.value = ""
         campo_sexo.value = None
@@ -193,7 +199,39 @@ def construir(app) -> ft.Control:
             common.mensagem(page, str(erro), erro=True)
             return
         common.mensagem(page, "Escalão guardado.")
+        # Recarrega a página para a tabela refletir o escalão guardado.
         app.navegar("configuracoes")
+
+    # Duas colunas de campos, para o formulário não ficar muito alto ao lado
+    # da tabela.
+    grelha_escaloes = ft.Column(
+        [
+            ft.Row([seletor, campo_designacao], spacing=12),
+            ft.Row([campo_sexo, campo_apurados], spacing=12),
+            ft.Row([campo_idade_min, campo_idade_max], spacing=12),
+        ],
+        spacing=12,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
+
+    bloco_formulario = common.cartao(
+        common.titulo_seccao("Editar escalão", ft.Icons.EDIT_OUTLINED),
+        common.subtitulo(
+            "Escolha um escalão existente para alterar os seus dados ou preencha "
+            "os campos para criar um novo."
+        ),
+        grelha_escaloes,
+        ft.Row(
+            [campo_ativo,
+             common.botao("Guardar escalão", guardar_escalao, icone=ft.Icons.SAVE),
+             common.botao("Limpar formulário", limpar_escalao, principal=False)],
+            spacing=12,
+            wrap=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        espacamento=10,
+        preenchimento=14,
+    )
 
     tabela_escaloes = common.tabela_expandida(
         ["Escalão", "Sexo", "Idades", "Apurados", "Ativo"],
@@ -201,89 +239,65 @@ def construir(app) -> ft.Control:
           f"{item['idade_min']}-{item['idade_max']}", item["apurados"],
           "Sim" if item["ativo"] else "Não"] for item in escaloes],
         pesos=[2.4, 1, 1.6, 1.4, 1],
+        densa=True,
     )
 
-    bloco_escaloes = common.cartao(
-        common.titulo_seccao("Escalões etários por sexo", ft.Icons.CATEGORY),
-        common.subtitulo(
-            "A idade é calculada a partir do ano de referência definido acima. "
-            "Os apurados indicam quantos atletas passam à fase seguinte "
-            "(0 = usar o valor global das configurações)."
-        ),
-        ft.ResponsiveRow(
-            [
-                ft.Container(seletor, col={"xs": 12, "lg": 6}),
-                ft.Container(campo_designacao, col={"xs": 12, "lg": 6}),
-                ft.Container(campo_sexo, col={"xs": 6, "lg": 4}),
-                ft.Container(campo_idade_min, col={"xs": 6, "lg": 3}),
-                ft.Container(campo_idade_max, col={"xs": 6, "lg": 3}),
-                ft.Container(campo_apurados, col={"xs": 6, "lg": 2}),
-            ],
-            spacing=12,
-            run_spacing=12,
-        ),
+    # No ecrã largo a tabela ocupa a altura que sobra no cartão e rola dentro
+    # dele, se houver mais escalões do que os que cabem.
+    if app.mov:
+        corpo_tabela: ft.Control = tabela_escaloes
+    else:
+        corpo_tabela = ft.Column([tabela_escaloes], spacing=0,
+                                 scroll=ft.ScrollMode.AUTO, expand=True)
+
+    bloco_lista = common.cartao(
+        # Título e botão na mesma linha, para o cartão começar logo na tabela.
         ft.Row(
-            [campo_ativo, common.botao("Guardar escalão", guardar_escalao),
-             common.botao("Novo escalão", limpar_escalao, principal=False)],
-            spacing=12,
-            wrap=True,
+            [
+                ft.Container(
+                    content=common.titulo_seccao("Escalões etários por sexo",
+                                                ft.Icons.CATEGORY),
+                    expand=True,
+                ),
+                common.botao("Novo escalão", limpar_escalao, icone=ft.Icons.ADD),
+            ],
+            spacing=10,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        common.separador(),
-        tabela_escaloes,
-        preenchimento=16,
+        corpo_tabela,
+        espacamento=10,
+        preenchimento=14,
     )
 
-    # ------------------------------------------------------------------
-    # Turmas e alunos
-    # ------------------------------------------------------------------
-    turmas = controlador.listar_turmas()
-    alunos = controlador.listar_alunos()[:300]
-
-    bloco_turmas = common.cartao(
-        common.titulo_seccao("Turmas e diretores de turma", ft.Icons.SCHOOL),
-        common.subtitulo("A importação é feita no módulo «Importações CSV»."),
-        common.tabela_expandida(
-            ["Código", "Designação", "Ano", "Diretor de Turma", "E-mail DT", "Alunos"],
-            [[turma["codigo"], turma["designacao"] or "", turma["ano"] or "",
-              turma["dt_nome"] or "", turma["dt_email"] or "", turma["total_alunos"]]
-             for turma in turmas],
-            pesos=[1.2, 1.8, 1, 2.4, 2.8, 1],
-        ),
-    )
-
-    bloco_alunos = common.cartao(
-        common.titulo_seccao(f"Alunos carregados (a mostrar {len(alunos)})",
-                             ft.Icons.PEOPLE),
-        common.tabela_expandida(
-            ["Nº", "Nome", "Sexo", "Nascimento", "Turma", "Cartão"],
-            [[aluno["numero"], aluno["nome"], aluno["sexo"],
-              aluno["data_nascimento"] or "", aluno["turma"] or "",
-              aluno["codigo_cartao"] or "—"] for aluno in alunos],
-            pesos=[1, 2.8, 1, 1.8, 1.2, 1.2],
-        ),
-    )
-
-    # A atividade e os escalões ocupam a largura toda; as tabelas de turmas e de
-    # alunos ficam lado a lado, cada uma com metade do ecrã.
-    return ft.Column(
-        [
+    # Tabela à esquerda e formulário à direita. No telemóvel empilham, com o
+    # formulário primeiro.
+    if app.mov:
+        return common.pagina(
             common.titulo("Configurações"),
             bloco_atividade,
-            bloco_escaloes,
-            ft.ResponsiveRow(
-                [
-                    ft.Column([bloco_turmas], col={"xs": 12, "lg": 6},
-                              spacing=14),
-                    ft.Column([bloco_alunos], col={"xs": 12, "lg": 6},
-                              spacing=14),
-                ],
-                spacing=14,
-                run_spacing=14,
-            ),
-        ],
+            bloco_formulario,
+            bloco_lista,
+            mov=True,
+            espacamento=12,
+        )
+
+    # Altura comum: os dois cartões começam e terminam no mesmo nível e
+    # repartem o espaço que sobra abaixo do formulário da atividade. O
+    # formulário deixa os botões no fundo e a tabela ocupa o espaço livre.
+    for bloco in (bloco_lista, bloco_formulario):
+        bloco.expand = 1
+        bloco.content.tight = False
+    bloco_formulario.content.controls.insert(-1, ft.Container(expand=True))
+    bloco_escaloes = ft.Row(
+        [bloco_lista, bloco_formulario],
         spacing=14,
-        scroll=ft.ScrollMode.AUTO,
         expand=True,
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
+
+    return common.pagina(
+        common.titulo("Configurações"),
+        bloco_atividade,
+        bloco_escaloes,
+        espacamento=12,
     )

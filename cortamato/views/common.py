@@ -28,9 +28,10 @@ VERDE_TEXTO = "#0B5C36"
 AZUL = "#123B7A"
 AMARELO = "#FFC72C"
 
-CINZA_FUNDO = "#F1F5F2"
-CINZA_BORDA = "#DCE5DE"
-CINZA_SUAVE = "#F7FAF8"
+#: Branco gelo: fundo das páginas e da área de conteúdo.
+CINZA_FUNDO = "#F7F9F8"
+CINZA_BORDA = "#E3EBE5"
+CINZA_SUAVE = "#F2F6F3"
 TEXTO = "#15211B"
 TEXTO_SUAVE = "#5C6B62"
 ERRO = "#B3261E"
@@ -84,10 +85,10 @@ def fundo(src: str, opacidade: float = 0.35) -> ft.DecorationImage:
     )
 
 SOMBRA = ft.BoxShadow(
-    blur_radius=16,
+    blur_radius=20,
     spread_radius=0,
-    color="#12033A23",
-    offset=ft.Offset(0, 3),
+    color="#0F033A23",
+    offset=ft.Offset(0, 4),
 )
 
 
@@ -158,20 +159,52 @@ def titulo_seccao(texto: str, icone=None, cor: str = VERDE) -> ft.Control:
 # Estrutura
 # ---------------------------------------------------------------------------
 def cartao(*controlos, expandir: bool = False, largura: int | None = None,
-           visivel: bool = True, espacamento: int = 12, preenchimento: int = 18,
+           visivel: bool = True, espacamento: int = 12, preenchimento: int = 16,
            col=None) -> ft.Container:
     grelha = {} if col is None else {"col": col}
     return ft.Container(
-        content=ft.Column(list(controlos), spacing=espacamento, tight=True),
+        # Com `expandir=True` o conteúdo estica na altura do cartão, para o
+        # último bloco (normalmente uma lista) preencher o espaço livre.
+        content=ft.Column(list(controlos), spacing=espacamento, tight=not expandir),
         bgcolor="#FFFFFF",
         padding=preenchimento,
         border=ft.border.all(1, CINZA_BORDA),
-        border_radius=14,
+        border_radius=16,
         shadow=SOMBRA,
         expand=expandir,
         width=largura,
         visible=visivel,
         **grelha,
+    )
+
+
+def pagina(*controlos, mov: bool = False, espacamento: int = 12) -> ft.Column:
+    """Coluna raiz de uma vista.
+
+    No desktop a página não tem scroll: ocupa exatamente o ecrã e são os
+    cartões com listas longas que rolam por dentro. No telemóvel, onde não há
+    altura para tudo, a página rola normalmente.
+    """
+    return ft.Column(
+        list(controlos),
+        spacing=espacamento,
+        scroll=ft.ScrollMode.AUTO if mov else None,
+        expand=True,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
+
+
+def painel(*controlos, espacamento: int = 10) -> ft.Column:
+    """Corpo de cartão que ocupa a altura disponível.
+
+    O que não cabe (tabelas e listas longas) rola dentro do cartão, mantendo
+    a página imóvel.
+    """
+    return ft.Column(
+        list(controlos),
+        spacing=espacamento,
+        expand=True,
+        scroll=ft.ScrollMode.AUTO,
     )
 
 
@@ -224,6 +257,16 @@ def aviso(texto: str, cor: str = AVISO) -> ft.Container:
 # ---------------------------------------------------------------------------
 # Indicadores
 # ---------------------------------------------------------------------------
+def ao_passar(escala: float = 1.02):
+    """Devolve o handler de hover que destaca suavemente um cartão ao passar o rato."""
+    def _evento(evento) -> None:
+        passar = str(getattr(evento, "data", "")).lower() == "true"
+        evento.control.scale = escala if passar else 1
+        evento.control.update()
+
+    return _evento
+
+
 def indicador(rotulo: str, valor, icone=None, cor: str = VERDE,
               largura: int | None = 190, col=None, centrado: bool = False,
               tamanho_icone: int = 17, tamanho_valor: int = 26) -> ft.Container:
@@ -276,6 +319,10 @@ def indicador(rotulo: str, valor, icone=None, cor: str = VERDE,
         border=ft.border.all(1, CINZA_BORDA),
         border_radius=12,
         shadow=SOMBRA,
+        # Realce suave ao passar o rato.
+        scale=1,
+        animate_scale=ft.Animation(160, ft.AnimationCurve.EASE_OUT),
+        on_hover=ao_passar(),
         width=None if col is not None else largura,
         **grelha,
     )
@@ -285,43 +332,8 @@ def indicador(rotulo: str, valor, icone=None, cor: str = VERDE,
 # Tabelas
 # ---------------------------------------------------------------------------
 def tabela(cabecalho: list[str], linhas: list[list]) -> ft.Control:
-    """Tabela com deslocamento apenas horizontal (a página trata do vertical)."""
-    return ft.Row(
-        [
-            ft.DataTable(
-                columns=[
-                    ft.DataColumn(ft.Text(coluna, size=11.5))
-                    for coluna in cabecalho
-                ],
-                rows=[
-                    ft.DataRow(
-                        cells=[
-                            ft.DataCell(
-                                valor
-                                if isinstance(valor, ft.Control)
-                                else ft.Text(str(valor), size=12, color=TEXTO)
-                            )
-                            for valor in linha
-                        ]
-                    )
-                    for linha in linhas
-                ],
-                heading_row_color=VERDE_ESCURO,
-                heading_text_style=ft.TextStyle(
-                    size=11.5, weight=ft.FontWeight.BOLD, color="#FFFFFF"
-                ),
-                data_text_style=ft.TextStyle(size=12, color=TEXTO),
-                heading_row_height=42,
-                data_row_min_height=40,
-                data_row_max_height=52,
-                divider_thickness=0.6,
-                horizontal_lines=ft.BorderSide(1, CINZA_BORDA),
-                column_spacing=22,
-                border_radius=10,
-            )
-        ],
-        scroll=ft.ScrollMode.AUTO,
-    )
+    """Tabela que reparte a largura do cartão pelas colunas (sem scroll)."""
+    return tabela_expandida(cabecalho, linhas)
 
 
 def _unidades_colunas(pesos: list[float], total: int = 12) -> list[int]:
@@ -349,30 +361,37 @@ def _unidades_colunas(pesos: list[float], total: int = 12) -> list[int]:
 
 
 def tabela_expandida(cabecalho: list[str], linhas: list[list],
-                     pesos: list[float] | None = None) -> ft.Control:
+                     pesos: list[float] | None = None,
+                     densa: bool = False) -> ft.Control:
     """Tabela que reparte a largura do cartão pelas colunas (sem scroll).
 
-    A `DataTable` de `tabela` fica com a largura do conteúdo e deixa uma faixa
-    vazia à direita do cartão. Aqui cada linha é uma `ResponsiveRow` de 12
-    colunas com as mesmas unidades, pelo que a tabela ocupa toda a largura e
+    Cada linha é uma `ResponsiveRow` de 12 colunas com as mesmas unidades, pelo
+    que a tabela ocupa toda a largura do cartão (sem deslocamento horizontal) e
     os valores ficam alinhados com o respetivo cabeçalho.
+
+    Com `densa=True` as linhas ficam mais baixas, para listas longas caberem
+    num cartão sem aumentar a altura da página.
     """
     pesos = pesos or [1] * len(cabecalho)
     colunas = _unidades_colunas(pesos)
+    espaco_vertical = 6 if densa else 12
 
     def celula(valor, coluna: int, e_cabecalho: bool = False) -> ft.Control:
+        # Nas células de ações (ícones/botões) o controlo é usado tal como vem.
+        conteudo = valor if isinstance(valor, ft.Control) else ft.Text(
+            str(valor),
+            size=11.5 if e_cabecalho else 12,
+            weight=ft.FontWeight.BOLD if e_cabecalho else ft.FontWeight.NORMAL,
+            color="#FFFFFF" if e_cabecalho else TEXTO,
+            no_wrap=True,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
         return ft.Container(
-            content=ft.Text(
-                str(valor),
-                size=11.5 if e_cabecalho else 12,
-                weight=ft.FontWeight.BOLD if e_cabecalho else ft.FontWeight.NORMAL,
-                color="#FFFFFF" if e_cabecalho else TEXTO,
-                no_wrap=True,
-                overflow=ft.TextOverflow.ELLIPSIS,
-            ),
+            content=conteudo,
             col=coluna,
-            padding=ft.padding.symmetric(horizontal=12, vertical=12),
-            alignment=ft.Alignment(-1, 0),
+            padding=ft.padding.symmetric(horizontal=12, vertical=espaco_vertical),
+            alignment=ft.Alignment(-1, 0) if not isinstance(valor, ft.Control)
+            else ft.Alignment(0, 0),
         )
 
     def linha(valores, e_cabecalho: bool = False) -> ft.ResponsiveRow:

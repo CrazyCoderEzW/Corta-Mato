@@ -132,36 +132,57 @@ def construir(app) -> ft.Control:
     # ------------------------------------------------------------------
     # Lista e matriz
     # ------------------------------------------------------------------
+    tabela_responsaveis = common.tabela(
+        ["Nome", "Utilizador", "E-mail", "Perfil", "Ativo", "Criado em"],
+        [[item["nome"], item["username"], item["email"], item["perfil"],
+          "Sim" if item["ativo"] else "Não", item["criado_em"]] for item in responsaveis],
+    )
     bloco_lista = common.cartao(
         ft.Text(f"Responsáveis registados ({len(responsaveis)})", size=15,
                 weight=ft.FontWeight.BOLD),
-        common.tabela(
-            ["Nome", "Utilizador", "E-mail", "Perfil", "Ativo", "Criado em"],
-            [[item["nome"], item["username"], item["email"], item["perfil"],
-              "Sim" if item["ativo"] else "Não", item["criado_em"]] for item in responsaveis],
-        ),
+        common.painel(tabela_responsaveis) if not app.mov else tabela_responsaveis,
+        expandir=not app.mov,
     )
 
     matriz = controlador.matriz_permissoes()
+    tabela_matriz = common.tabela(
+        ["Perfil", "Permissões"],
+        [[perfil["nome"], ", ".join(perfil["permissoes"]) or "—"] for perfil in matriz],
+    )
     bloco_matriz = common.cartao(
         ft.Text("Matriz de perfis e permissões", size=15, weight=ft.FontWeight.BOLD),
         common.subtitulo(
             "Cada perfil recebe apenas as permissões necessárias à sua função no processo."
         ),
-        common.tabela(
-            ["Perfil", "Permissões"],
-            [[perfil["nome"], ", ".join(perfil["permissoes"]) or "—"] for perfil in matriz],
-        ),
+        common.painel(tabela_matriz) if not app.mov else tabela_matriz,
+        expandir=not app.mov,
     )
 
-    return ft.Column(
-        [common.titulo("Gestão de responsáveis"),
-         bloco_novo,
-         bloco_edicao,
-         bloco_lista,
-         bloco_matriz],
-        spacing=14,
-        scroll=ft.ScrollMode.AUTO,
-        expand=True,
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    titulo = common.titulo("Gestão de responsáveis")
+    if app.mov:
+        return common.pagina(
+            titulo, bloco_novo, bloco_edicao, bloco_lista, bloco_matriz,
+            mov=True, espacamento=14,
+        )
+
+    # Formulários em cima, lado a lado; as duas tabelas repartem a altura
+    # restante e rolam dentro do respetivo cartão.
+    bloco_novo.expand = 1
+    bloco_edicao.expand = 1
+    bloco_lista.expand = 1
+    bloco_matriz.expand = 1
+    return common.pagina(
+        titulo,
+        ft.Row(
+            [bloco_novo, bloco_edicao],
+            spacing=14,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        ),
+        ft.Row(
+            [bloco_lista, bloco_matriz],
+            expand=True,
+            spacing=14,
+            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+        ),
+        espacamento=14,
     )

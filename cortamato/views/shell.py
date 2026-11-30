@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import traceback
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 
 import flet as ft
@@ -75,6 +77,9 @@ class Aplicacao:
 
         self.area = ft.Container(expand=True, padding=24, bgcolor=common.CINZA_FUNDO)
         self.pagina_atual = "inicio"
+        # Cada contagem decrescente leva um token: quando a página muda, a
+        # tarefa antiga compara o token e termina sozinha.
+        self._contagem_token = 0
         self.menu_expandido = True
         self._barra: ft.Container | None = None
         self._raiz: ft.Control | None = None
@@ -154,6 +159,9 @@ class Aplicacao:
         )
 
     def iniciar(self) -> None:
+        # Garante que a aplicação arranca sempre sem sessão: o ecrã de entrada
+        # é a primeira coisa que aparece.
+        self.sessao.terminar()
         self.page.controls.clear()
         try:
             self.page.add(login.construir(self))
@@ -163,6 +171,10 @@ class Aplicacao:
         self.page.update()
 
     def mostrar_aplicacao(self, pagina: str = "inicio") -> None:
+        # Sem sessão válida nunca se mostra o painel: volta ao login.
+        if not self.sessao.autenticado():
+            self.iniciar()
+            return
         self.page.controls.clear()
         try:
             largura = self._largura_ecra()
@@ -192,6 +204,8 @@ class Aplicacao:
         self.page.update()
 
     def navegar(self, pagina: str, atualizar: bool = True) -> None:
+        # Invalida a contagem decrescente da página que está a sair.
+        self._contagem_token += 1
         permissoes = {chave: permissao for chave, _rotulo, _icone, permissao in MENU}
         permissao = permissoes.get(pagina)
         if permissao and not self.sessao.tem(permissao):
@@ -226,11 +240,30 @@ class Aplicacao:
             detalhe = self._registar_erro(erro)
             conteudo = self._ecra_de_erro("Erro inesperado", detalhe)
 
+        # A página entra com um fade e um ligeiro deslize (sem alterar a
+        # estrutura do layout).
+        conteudo.opacity = 0
+        conteudo.offset = ft.Offset(0, 0.012)
+        conteudo.animate_opacity = ft.Animation(240, ft.AnimationCurve.EASE_OUT)
+        conteudo.animate_offset = ft.Animation(240, ft.AnimationCurve.EASE_OUT)
         self.area.content = conteudo
         self._atualizar_menu()
         self.fechar_menu_movel()
         if atualizar:
             self.page.update()
+        self._aparecer_conteudo(conteudo)
+
+    def _aparecer_conteudo(self, alvo: ft.Control) -> None:
+        """Faz a página entrar com um fade e um ligeiro deslize."""
+        def animar():
+            try:
+                alvo.opacity = 1
+                alvo.offset = ft.Offset(0, 0)
+                self.page.update()
+            except Exception:  # noqa: BLE001 - a animação nunca deve bloquear
+                pass
+
+        threading.Timer(0.03, animar).start()
 
     def terminar_sessao(self) -> None:
         self.auth.terminar_sessao()
@@ -308,46 +341,78 @@ class Aplicacao:
     # ------------------------------------------------------------------
     def _item_menu(self, chave: str, rotulo: str, icone) -> ft.Container:
         selecionado = chave == self.pagina_atual
+
+        def realcar(evento, ativo: bool = selecionado) -> None:
+            """Clareia o item ao passar o rato (com transição)."""
+            if ativo:
+                return
+            passar = str(getattr(evento, "data", "")).lower() == "true"
+            evento.control.bgcolor = "#1AFFFFFF" if passar else None
+            evento.control.update()
+
+        cor_icone = common.VERDE_ESCURO if selecionado else "#9CC7AE"
+        fundo_icone = common.VERDE_CLARO if selecionado else "#16FFFFFF"
+
         if not self.menu_expandido:
             return ft.Container(
-                content=ft.Icon(
-                    icone,
-                    size=20,
-                    color=common.VERDE_ESCURO if selecionado else "#9CC7AE",
+                content=ft.Container(
+                    content=ft.Icon(icone, size=18, color=cor_icone),
+                    width=36,
+                    height=36,
+                    border_radius=9,
+                    bgcolor=fundo_icone,
+                    alignment=ft.Alignment(0, 0),
                 ),
-                width=48,
-                height=42,
-                margin=ft.margin.symmetric(horizontal=10, vertical=2),
+                width=52,
+                height=46,
+                margin=ft.margin.symmetric(horizontal=8, vertical=2),
                 bgcolor="#FFFFFF" if selecionado else None,
-                border_radius=10,
+                border_radius=11,
                 alignment=ft.Alignment(0, 0),
+                animate=ft.Animation(140, ft.AnimationCurve.EASE_OUT),
+                on_hover=realcar,
                 ink=not selecionado,
                 tooltip=rotulo,
                 on_click=lambda _e, destino=chave: self.navegar(destino),
             )
+
         return ft.Container(
             content=ft.Row(
                 [
-                    ft.Icon(
-                        icone,
-                        size=18,
-                        color=common.VERDE_ESCURO if selecionado else "#9CC7AE",
+                    ft.Container(
+                        content=ft.Icon(icone, size=16, color=cor_icone),
+                        width=30,
+                        height=30,
+                        border_radius=8,
+                        bgcolor=fundo_icone,
+                        alignment=ft.Alignment(0, 0),
+                        animate=ft.Animation(140, ft.AnimationCurve.EASE_OUT),
                     ),
                     ft.Text(
                         rotulo,
                         size=12,
                         color=common.VERDE_ESCURO if selecionado else "#D6E8DC",
-                        weight=ft.FontWeight.BOLD if selecionado else None,
+                        weight=(ft.FontWeight.BOLD if selecionado
+                                else ft.FontWeight.W_500),
                         expand=True,
+                    ),
+                    # Marca de seleção à direita.
+                    ft.Container(
+                        width=6,
+                        height=6,
+                        border_radius=3,
+                        bgcolor=common.VERMELHO if selecionado else "#00FFFFFF",
                     ),
                 ],
                 spacing=10,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            padding=ft.padding.symmetric(horizontal=12, vertical=9),
-            margin=ft.margin.symmetric(horizontal=10, vertical=1),
+            padding=ft.padding.symmetric(horizontal=10, vertical=7),
+            margin=ft.margin.symmetric(horizontal=10, vertical=2),
             bgcolor="#FFFFFF" if selecionado else None,
-            border_radius=9,
+            border_radius=11,
+            animate=ft.Animation(140, ft.AnimationCurve.EASE_OUT),
+            on_hover=realcar,
             ink=not selecionado,
             tooltip=None if self.menu_expandido else rotulo,
             on_click=lambda _e, destino=chave: self.navegar(destino),
@@ -368,10 +433,19 @@ class Aplicacao:
             if self.menu_expandido:
                 itens.append(
                     ft.Container(
-                        content=ft.Text(
-                            grupo.upper(), size=9, weight=ft.FontWeight.BOLD, color="#7FB295"
+                        content=ft.Row(
+                            [
+                                ft.Container(width=3, height=10, border_radius=2,
+                                             bgcolor="#3FB07A"),
+                                ft.Text(
+                                    grupo.upper(), size=9,
+                                    weight=ft.FontWeight.BOLD, color="#7FB295",
+                                ),
+                            ],
+                            spacing=7,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
-                        padding=ft.padding.only(left=14, top=12, bottom=4),
+                        padding=ft.padding.only(left=16, top=14, bottom=5),
                     )
                 )
             else:
@@ -390,51 +464,71 @@ class Aplicacao:
     def _atualizar_menu(self) -> None:
         self._menu_coluna.controls = self._itens_menu()
 
+    def _botao_alternar(self) -> ft.Control:
+        """Botão hambúrguer com o aspeto alinhado com o resto da barra."""
+        self._botao_menu.icon_color = "#D6E8DC"
+        self._botao_menu.icon_size = 19
+        self._botao_menu.style = ft.ButtonStyle(
+            bgcolor="#12FFFFFF",
+            shape=ft.RoundedRectangleBorder(radius=9),
+            padding=ft.padding.all(7),
+        )
+        return self._botao_menu
+
     def _marca_menu(self) -> ft.Control:
+        """Emblema da prova no topo da barra."""
         if not self.menu_expandido:
             return ft.Container(
                 content=ft.Container(
                     content=ft.Image(
                         src=common.LOGO,
-                        height=26,
+                        height=24,
                         fit=ft.ImageFit.CONTAIN,
                         semantics_label="Desporto Escolar",
                     ),
                     width=44,
                     height=44,
-                    border_radius=11,
-                    padding=7,
+                    border_radius=12,
+                    padding=8,
+                    bgcolor="#12FFFFFF",
+                    border=ft.border.all(1, "#1FFFFFFF"),
                     alignment=ft.Alignment(0, 0),
                 ),
                 alignment=ft.Alignment(0, 0),
-                padding=ft.padding.only(left=10, right=10, bottom=16),
+                padding=ft.padding.only(left=8, right=8, bottom=14),
             )
+
         return ft.Container(
-            content=ft.Column(
+            content=ft.Row(
                 [
                     ft.Container(
                         content=ft.Image(
                             src=common.LOGO,
-                            height=46,
+                            height=36,
                             fit=ft.ImageFit.CONTAIN,
                             semantics_label="Desporto Escolar",
                         ),
-                        padding=10,
-                        border_radius=12,
+                        padding=ft.padding.symmetric(horizontal=10, vertical=8),
+                        border_radius=13,
+                        bgcolor="#12FFFFFF",
+                        border=ft.border.all(1, "#1FFFFFFF"),
                         alignment=ft.Alignment(0, 0),
                     ),
-                    ft.Text(
-                        "Corta-Mato AEPBS",
-                        size=11,
-                        weight=ft.FontWeight.BOLD,
-                        color="#FFFFFF",
-                        text_align=ft.TextAlign.CENTER,
+                    ft.Column(
+                        [
+                            ft.Text("Corta-Mato", size=13,
+                                    weight=ft.FontWeight.BOLD, color="#FFFFFF"),
+                            ft.Text("Desporto Escolar · AEPBS", size=9,
+                                    color="#9CC7AE"),
+                        ],
+                        spacing=2,
+                        expand=True,
                     ),
                 ],
-                spacing=8,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            padding=ft.padding.only(left=10, right=10, top=0, bottom=14),
+            padding=ft.padding.only(left=12, right=12, bottom=16),
         )
 
     def _conteudo_barra(self) -> ft.Control:
@@ -464,13 +558,13 @@ class Aplicacao:
         else:
             topo = ft.Container(
                 content=ft.Row(
-                    [self._botao_menu],
+                    [self._botao_alternar()],
                     alignment=(
                         ft.MainAxisAlignment.END if self.menu_expandido
                         else ft.MainAxisAlignment.CENTER
                     ),
                 ),
-                padding=ft.padding.only(left=4, right=6, bottom=2),
+                padding=ft.padding.only(left=6, right=10, top=2, bottom=6),
             )
 
         if not self.menu_expandido:
@@ -481,16 +575,17 @@ class Aplicacao:
         rodape = ft.Container(
             content=ft.Column(
                 [
-                    common.separador(),
+                    ft.Container(height=1, bgcolor="#1FFFFFFF"),
                     ft.Text(
                         "Agrupamento de Escolas de Padre Benjamim Salgado",
                         size=9,
                         color="#7FB295",
+                        text_align=ft.TextAlign.CENTER,
                     ),
                 ],
-                spacing=8,
+                spacing=10,
             ),
-            padding=ft.padding.only(left=16, right=16, top=6, bottom=4),
+            padding=ft.padding.symmetric(horizontal=14, vertical=10),
         )
         return ft.Column(
             [topo, self._marca_menu(), self._menu_coluna, rodape], spacing=0, expand=True
@@ -505,7 +600,9 @@ class Aplicacao:
                 end=ft.Alignment(1, 1),
                 colors=[common.VERDE_ESCURO, common.VERDE_PROFUNDO],
             ),
-            padding=ft.padding.only(top=16),
+            padding=ft.padding.only(top=12),
+            # A barra recolhe/expande com uma transição, em vez de saltar.
+            animate_size=ft.Animation(180, ft.AnimationCurve.EASE_OUT),
         )
 
     def _cabecalho(self) -> ft.Control:
@@ -675,6 +772,55 @@ class Aplicacao:
             border_radius=20,
         )
 
+    # --- Contagem decrescente para a prova ---------------------------
+    @staticmethod
+    def _alvo_prova(dados: dict) -> datetime | None:
+        """Data e hora da prova configuradas nas Configurações."""
+        try:
+            alvo = datetime.strptime(str(dados.get("data_prova_iso") or ""), "%Y-%m-%d")
+        except ValueError:
+            return None
+        partes = str(dados.get("hora_partida") or "").strip().split(":")
+        if len(partes) >= 2:
+            try:
+                alvo = alvo.replace(hour=int(partes[0]), minute=int(partes[1]))
+            except ValueError:
+                pass  # hora inválida: conta até à meia-noite
+        return alvo
+
+    @staticmethod
+    def _texto_contagem(alvo: datetime) -> str:
+        resto = int((alvo - datetime.now()).total_seconds())
+        if resto <= 0:
+            return "A prova está a decorrer"
+        dias, resto = divmod(resto, 86400)
+        horas, resto = divmod(resto, 3600)
+        minutos, segundos = divmod(resto, 60)
+        relogio = f"{horas:02d}:{minutos:02d}:{segundos:02d}"
+        return f"Faltam {dias}d {relogio}" if dias else f"Faltam {relogio}"
+
+    def _tiquetaque(self, texto: ft.Text, alvo: datetime) -> None:
+        """Actualiza a contagem a cada segundo enquanto a página estiver aberta."""
+        token = self._contagem_token
+
+        async def ticar() -> None:
+            try:
+                while token == self._contagem_token and texto.page is not None:
+                    valor = self._texto_contagem(alvo)
+                    if valor != texto.value:
+                        texto.value = valor
+                        texto.update()
+                    if datetime.now() >= alvo:
+                        return
+                    await asyncio.sleep(1)
+            except Exception:  # noqa: BLE001 - controlo removido ou página fechada
+                return
+
+        try:
+            self.page.run_task(ticar)
+        except Exception:  # noqa: BLE001 - página simulada nos testes
+            pass
+
     def _dashboard(self) -> ft.Control:
         resumo = self.inscricoes.resumo()
         dados = self.configuracoes.dados_atividade()
@@ -683,19 +829,19 @@ class Aplicacao:
         participantes = resumo["participantes"] or 0
         cobertura = round(100 * resumo["chegadas"] / participantes) if participantes else 0
 
-        # --- Contagem decrescente até 18 de novembro do próximo ano -----
-        fim = date(date.today().year + 1, 11, 18)
-        dias = max((fim - date.today()).days, 0)
+        # --- Contagem decrescente até à data e hora da prova -----------
+        alvo = self._alvo_prova(dados)
+        texto_contagem = ft.Text(
+            self._texto_contagem(alvo) if alvo else "Data da prova por definir",
+            size=10,
+            color="#FFFFFF",
+            weight=ft.FontWeight.BOLD,
+        )
         contagem = ft.Container(
             content=ft.Row(
                 [
                     ft.Icon(ft.Icons.HOURGLASS_BOTTOM, size=13, color="#FFFFFF"),
-                    ft.Text(
-                        f"Faltam {dias} {'dia' if dias == 1 else 'dias'} · {fim:%d/%m/%Y}",
-                        size=10,
-                        color="#FFFFFF",
-                        weight=ft.FontWeight.BOLD,
-                    ),
+                    texto_contagem,
                 ],
                 spacing=6,
                 tight=True,
@@ -703,8 +849,14 @@ class Aplicacao:
             bgcolor="#26FFFFFF",
             padding=ft.padding.symmetric(horizontal=10, vertical=4),
             border_radius=20,
-            tooltip="Contagem decrescente até 18 de novembro do próximo ano",
+            tooltip=(
+                f"Contagem decrescente até {dados['data_prova']}"
+                f"{(' ' + dados['hora_partida']) if dados['hora_partida'] else ''}"
+                if alvo else "Defina a data da prova nas Configurações"
+            ),
         )
+        if alvo:
+            self._tiquetaque(texto_contagem, alvo)
 
         # --- Faixa de destaque -----------------------------------------
         imagem_fundo = common.imagem_fundo()
@@ -1150,6 +1302,12 @@ class Aplicacao:
 
         def atalho(rotulo: str, icone, destino: str, cor: str) -> ft.Control:
             permitido = not permissoes.get(destino) or self.sessao.tem(permissoes[destino])
+
+            def realcar(evento) -> None:
+                passar = str(getattr(evento, "data", "")).lower() == "true"
+                evento.control.bgcolor = "#FFFFFF" if passar else common.CINZA_SUAVE
+                evento.control.update()
+
             return ft.Container(
                 content=ft.Row(
                     [
@@ -1185,6 +1343,8 @@ class Aplicacao:
                 border=ft.border.all(1, common.CINZA_BORDA),
                 border_radius=10,
                 padding=ft.padding.symmetric(horizontal=10, vertical=8),
+                animate=ft.Animation(160, ft.AnimationCurve.EASE_OUT),
+                on_hover=realcar if permitido else None,
                 ink=permitido,
                 tooltip=None if permitido else "Sem permissão para este módulo.",
                 on_click=(lambda _e, d=destino: self.navegar(d)) if permitido else None,

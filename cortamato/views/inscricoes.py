@@ -30,7 +30,7 @@ def construir(app) -> ft.Control:
         largura=220,
     )
     area_tabela = ft.Column([], spacing=8)
-    area_resumo = ft.Row([], spacing=12)
+    area_resumo = ft.ResponsiveRow([], spacing=12, run_spacing=12)
 
     def carregar_tabela(_evento=None):
         escalao_id = int(filtro_escalao.value) if filtro_escalao.value else None
@@ -39,7 +39,7 @@ def construir(app) -> ft.Control:
         )
         if linhas:
             area_tabela.controls = [
-                common.tabela(
+                common.tabela_expandida(
                     ["Nº", "Nome", "Sexo", "Nasc.", "Turma", "Escalão", "Estado",
                      "Inscrição", "Dorsal", "Chegada"],
                     [[linha["numero"] or "—", linha["aluno"], linha["sexo"],
@@ -49,6 +49,8 @@ def construir(app) -> ft.Control:
                       datas.formatar_data(linha["data_inscricao"]),
                       linha["dorsal"] or "—", linha["chegada_ordem"] or "—"]
                      for linha in linhas],
+                    pesos=[0.8, 3, 0.8, 1.4, 1.1, 2, 1.8, 1.4, 1, 1],
+                    densa=True,
                 )
             ]
         else:
@@ -57,10 +59,14 @@ def construir(app) -> ft.Control:
 
     resumo = controlador.resumo()
     area_resumo.controls = [
-        common.indicador("Total", resumo["total"], ft.Icons.EDIT_NOTE),
-        common.indicador("Inscritos", resumo["inscritos"], ft.Icons.PERSON_ADD),
-        common.indicador("Participantes", resumo["participantes"], ft.Icons.DIRECTIONS_RUN),
-        common.indicador("Organização", resumo["organizacao"], ft.Icons.GROUPS),
+        common.indicador("Total", resumo["total"], ft.Icons.EDIT_NOTE,
+                         col={"xs": 6, "sm": 3}),
+        common.indicador("Inscritos", resumo["inscritos"], ft.Icons.PERSON_ADD,
+                         col={"xs": 6, "sm": 3}),
+        common.indicador("Participantes", resumo["participantes"],
+                         ft.Icons.DIRECTIONS_RUN, col={"xs": 6, "sm": 3}),
+        common.indicador("Organização", resumo["organizacao"], ft.Icons.GROUPS,
+                         col={"xs": 6, "sm": 3}),
     ]
 
     # ------------------------------------------------------------------
@@ -71,11 +77,11 @@ def construir(app) -> ft.Control:
         (aluno["id"], f"{aluno['nome']} — {aluno['numero'] or 's/n'} ({aluno['turma'] or 'sem turma'})")
         for aluno in alunos_disponiveis
     ]
-    aluno_sel = common.menu_suspenso("Aluno", opcoes_alunos, largura=420)
+    aluno_sel = common.menu_suspenso("Aluno", opcoes_alunos, largura=None, expand=1)
     estado_novo = common.menu_suspenso(
         "Estado da inscrição",
         [("inscrito", "Inscrito"), ("organizacao", "Organização (apoio)")],
-        valor="inscrito", largura=240,
+        valor="inscrito", largura=None, expand=1,
     )
 
     def registar(_evento):
@@ -90,21 +96,23 @@ def construir(app) -> ft.Control:
         common.mensagem(page, "Inscrição registada com sucesso.")
         app.navegar("inscricoes")
 
-    bloco_novo = common.cartao(
-        ft.Text("Nova inscrição", size=15, weight=ft.FontWeight.BOLD),
-        common.subtitulo(
-            "O escalão é determinado automaticamente a partir do sexo, da data de nascimento "
-            "e do ano de referência definido nas configurações."
-        ),
-        ft.Row([aluno_sel], wrap=True),
-        ft.Row([estado_novo], wrap=True, spacing=12),
-        ft.Row([common.botao("Registar inscrição", registar, icone=ft.Icons.ADD)]),
-        common.aviso(
-            "A descentralização permite que cada professor registe as inscrições das suas turmas. "
-            "Se o aluno ainda não existe na base de dados, use o bloco seguinte para o registar "
-            "e inscrever de uma só vez."
-        ),
-        visivel=pode_gerir,
+    seccao_nova = ft.Column(
+        [
+            ft.Text("Nova inscrição", size=13, weight=ft.FontWeight.BOLD),
+            ft.Text(
+                "O escalão é determinado automaticamente a partir do sexo, da "
+                "data de nascimento e do ano de referência definido nas "
+                "configurações.",
+                size=11,
+                color=common.TEXTO_SUAVE,
+            ),
+            ft.Row([aluno_sel], spacing=0),
+            ft.Row([estado_novo], spacing=0),
+            ft.Row([common.botao("Registar inscrição", registar,
+                                 icone=ft.Icons.ADD)]),
+        ],
+        spacing=8,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
 
     # ------------------------------------------------------------------
@@ -118,7 +126,7 @@ def construir(app) -> ft.Control:
     manual_nascimento = common.campo_data(
         page, "Data de nascimento", largura=None, expandir=3
     )
-    manual_turma = common.campo("Turma (ex.: 10A)", "", None, expand=1)
+    manual_turma = common.campo("Turma", "", None, expand=1, hint_text="ex.: 10A")
 
     def inscrever_manual(_evento):
         try:
@@ -135,20 +143,24 @@ def construir(app) -> ft.Control:
         common.mensagem(page, "Aluno registado e inscrição criada.")
         app.navegar("inscricoes")
 
-    bloco_manual = common.cartao(
-        ft.Text("Inscrever aluno novo", size=15, weight=ft.FontWeight.BOLD),
-        common.subtitulo(
-            "Escreva os dados do aluno: fica inscrito como «Inscrito», com o escalão "
-            "calculado automaticamente. Se a turma ainda não existir, é criada."
-        ),
-        ft.Row([manual_numero, manual_nome, manual_sexo], spacing=12),
-        ft.Row([manual_nascimento.control, manual_turma], spacing=12,
-               vertical_alignment=ft.CrossAxisAlignment.CENTER),
-        ft.Row([
-            common.botao("Registar aluno e inscrever", inscrever_manual,
-                         icone=ft.Icons.PERSON_ADD),
-        ]),
-        visivel=pode_gerir,
+    seccao_manual = ft.Column(
+        [
+            ft.Text("Inscrever aluno novo", size=13, weight=ft.FontWeight.BOLD),
+            ft.Text(
+                "Escreva os dados do aluno: fica inscrito como «Inscrito», com "
+                "o escalão calculado automaticamente. Se a turma ainda não "
+                "existir, é criada.",
+                size=11,
+                color=common.TEXTO_SUAVE,
+            ),
+            ft.Row([manual_numero, manual_nome, manual_sexo], spacing=10),
+            ft.Row([manual_nascimento.control, manual_turma], spacing=10,
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row([common.botao("Registar aluno e inscrever", inscrever_manual,
+                                 icone=ft.Icons.PERSON_ADD)]),
+        ],
+        spacing=8,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
 
     # ------------------------------------------------------------------
@@ -159,12 +171,14 @@ def construir(app) -> ft.Control:
         "Inscrição a alterar",
         [(linha["id"], f"#{linha['id']} — {linha['aluno']} ({linha['turma'] or 'sem turma'})")
          for linha in todas],
-        largura=420,
+        largura=None,
+        expand=1,
     )
     estado_alterar = common.menu_suspenso(
         "Novo estado",
         [(codigo, rotulo) for codigo, rotulo in controlador.estados()],
-        largura=240,
+        largura=None,
+        expand=1,
     )
 
     def preencher(_evento=None):
@@ -199,35 +213,87 @@ def construir(app) -> ft.Control:
         common.mensagem(page, "Inscrição anulada.")
         app.navegar("inscricoes")
 
-    bloco_alterar = common.cartao(
-        ft.Text("Alterar ou anular inscrição", size=15, weight=ft.FontWeight.BOLD),
-        ft.Row([seletor_inscricao], wrap=True),
-        ft.Row([estado_alterar], wrap=True, spacing=12),
-        ft.Row([
-            common.botao("Guardar alteração", guardar_alteracao, icone=ft.Icons.SAVE),
-            common.botao("Anular inscrição", anular, principal=False, icone=ft.Icons.DELETE),
-        ], spacing=10),
+    seccao_alterar = ft.Column(
+        [
+            ft.Text("Alterar ou anular", size=13, weight=ft.FontWeight.BOLD),
+            ft.Row([seletor_inscricao], spacing=0),
+            ft.Row([estado_alterar], spacing=0),
+            ft.Row(
+                [
+                    common.botao("Guardar alteração", guardar_alteracao,
+                                 icone=ft.Icons.SAVE),
+                    common.botao("Anular inscrição", anular, principal=False,
+                                 icone=ft.Icons.DELETE),
+                ],
+                spacing=10,
+                wrap=True,
+            ),
+        ],
+        spacing=8,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
+
+    # As três ações ficam lado a lado (empilhadas no telemóvel), numa faixa
+    # compacta, para a tabela poder usar a largura toda e a altura restante.
+    if app.mov:
+        corpo_gestao: ft.Control = ft.Column(
+            [seccao_nova, common.separador(), seccao_manual,
+             common.separador(), seccao_alterar],
+            spacing=10,
+        )
+    else:
+        seccao_nova.expand = 3
+        seccao_manual.expand = 5
+        seccao_alterar.expand = 3
+        corpo_gestao = ft.Row(
+            [seccao_nova, seccao_manual, seccao_alterar],
+            spacing=24,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        )
+
+    bloco_gestao = common.cartao(
+        ft.Text("Registar e alterar inscrições", size=15,
+                weight=ft.FontWeight.BOLD),
+        corpo_gestao,
+        common.aviso(
+            "A descentralização permite que cada professor registe as inscrições "
+            "das suas turmas. Se o aluno ainda não existe na base de dados, use "
+            "a secção «Inscrever aluno novo» para o registar e inscrever de uma "
+            "só vez."
+        ),
+        espacamento=10,
+        preenchimento=14,
         visivel=pode_gerir,
     )
 
-    vista = ft.Column(
-        [
-            common.titulo("Secretariado de inscrições"),
-            area_resumo,
-            ft.Row([pesquisa, filtro_estado, filtro_escalao,
-                    common.botao("Pesquisar", carregar_tabela, principal=False,
-                                 icone=ft.Icons.SEARCH)],
-                   wrap=True, spacing=12),
-            area_tabela,
-            bloco_novo,
-            bloco_manual,
-            bloco_alterar,
-        ],
-        spacing=14,
-        scroll=ft.ScrollMode.AUTO,
-        expand=True,
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    # Tabela + filtros no mesmo cartão, para a lista ocupar a altura livre.
+    bloco_tabela = common.cartao(
+        ft.Row([pesquisa, filtro_estado, filtro_escalao,
+                common.botao("Pesquisar", carregar_tabela, principal=False,
+                             icone=ft.Icons.SEARCH)],
+               wrap=True, spacing=12,
+               vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        area_tabela,
+        espacamento=10,
+        preenchimento=14,
+        expandir=not app.mov,
     )
+
+    titulo = common.titulo("Secretariado de inscrições")
+    if app.mov:
+        vista = common.pagina(
+            titulo, area_resumo, bloco_tabela, bloco_gestao,
+            mov=True, espacamento=14,
+        )
+    else:
+        # A tabela fica com toda a largura e com a altura que sobra acima da
+        # faixa de ações, que rola por dentro do cartão.
+        area_tabela.expand = True
+        area_tabela.scroll = ft.ScrollMode.AUTO
+        vista = common.pagina(
+            titulo, area_resumo, bloco_tabela, bloco_gestao,
+            espacamento=12,
+        )
 
     carregar_tabela()
     return vista

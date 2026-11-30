@@ -34,7 +34,11 @@ def construir(app) -> ft.Control:
         for linha in relatorio["resumo"]:
             controlos.append(ft.Text(linha, size=11, color=common.TEXTO_SUAVE))
         controlos.append(
-            common.tabela(relatorio["cabecalho"], relatorio["registos"])
+            common.tabela_expandida(
+                relatorio["cabecalho"],
+                relatorio["registos"],
+                pesos=relatorio["larguras"],
+            )
             if relatorio["registos"]
             else common.aviso("Este relatório não tem registos para apresentar.")
         )
@@ -49,27 +53,45 @@ def construir(app) -> ft.Control:
             return
         common.mensagem(page, f"Ficheiro gerado: {destino}")
 
-    blocos = []
+    # Um relatório por linha (título + ações em ícones): a lista dos oito
+    # relatórios cabe na coluna sem empurrar a página para baixo.
+    linhas_relatorios: list[ft.Control] = []
     for chave, titulo in controlador.definicoes():
-        blocos.append(
-            common.cartao(
-                ft.Text(titulo, size=14, weight=ft.FontWeight.BOLD),
-                ft.Row([
-                    common.botao("Pré-visualizar",
-                                 lambda _e, c=chave: previsualizar(c), principal=False),
-                    common.botao("Exportar PDF", lambda _e, c=chave: exportar(c, "pdf")),
-                    common.botao("Exportar CSV",
-                                 lambda _e, c=chave: exportar(c, "csv"), principal=False),
-                ], wrap=True, spacing=8),
+        linhas_relatorios.append(
+            ft.Container(
+                content=ft.Row(
+                    [
+                        ft.Text(titulo, size=12, expand=True, max_lines=2,
+                                overflow=ft.TextOverflow.ELLIPSIS),
+                        ft.IconButton(ft.Icons.VISIBILITY, tooltip="Pré-visualizar",
+                                      icon_size=17,
+                                      on_click=lambda _e, c=chave: previsualizar(c)),
+                        ft.IconButton(ft.Icons.PICTURE_AS_PDF, tooltip="Exportar PDF",
+                                      icon_size=17, icon_color=common.VERMELHO,
+                                      on_click=lambda _e, c=chave: exportar(c, "pdf")),
+                        ft.IconButton(ft.Icons.TABLE_CHART, tooltip="Exportar CSV",
+                                      icon_size=17, icon_color=common.VERDE_TEXTO,
+                                      on_click=lambda _e, c=chave: exportar(c, "csv")),
+                    ],
+                    spacing=2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                padding=ft.padding.symmetric(horizontal=8, vertical=4),
+                border=ft.border.only(bottom=ft.BorderSide(1, common.CINZA_BORDA)),
             )
         )
+
+    cartao_relatorios = common.cartao(
+        ft.Text("Relatórios disponíveis", size=15, weight=ft.FontWeight.BOLD),
+        ft.Column(linhas_relatorios, spacing=0),
+    )
 
     # ------------------------------------------------------------------
     # Comunicação aos diretores de turma
     # ------------------------------------------------------------------
     area_mensagem = common.campo(
         "Mensagem a enviar aos diretores de turma", "", 900,
-        multiline=True, min_lines=12, max_lines=20,
+        multiline=True, min_lines=6, max_lines=8,
     )
 
     def ver_mensagem(_evento):
@@ -116,19 +138,41 @@ def construir(app) -> ft.Control:
         ),
     )
 
-    return ft.Column(
-        [
-            common.titulo("Relatórios e exportações"),
-            bloco_exportacoes,
-            *blocos,
-            common.cartao(
-                ft.Text("Pré-visualização", size=15, weight=ft.FontWeight.BOLD),
-                area_preview,
-            ),
-            bloco_comunicacao,
-        ],
-        spacing=14,
+    cartao_preview = common.cartao(
+        ft.Text("Pré-visualização", size=15, weight=ft.FontWeight.BOLD),
+        common.painel(area_preview) if not app.mov else area_preview,
+        expandir=not app.mov,
+    )
+
+    titulo = common.titulo("Relatórios e exportações")
+    if app.mov:
+        return common.pagina(
+            titulo, bloco_exportacoes, cartao_relatorios, cartao_preview,
+            bloco_comunicacao, mov=True, espacamento=14,
+        )
+
+    # Exportações e lista de relatórios à esquerda; pré-visualização e
+    # comunicação à direita. A pré-visualização ocupa a altura livre.
+    area_preview.expand = True
+    area_preview.scroll = ft.ScrollMode.AUTO
+    coluna_esquerda = ft.Column(
+        [bloco_exportacoes, cartao_relatorios],
+        expand=2,
+        spacing=12,
         scroll=ft.ScrollMode.AUTO,
-        expand=True,
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
+    coluna_direita = ft.Column(
+        [cartao_preview, bloco_comunicacao],
+        expand=3,
+        spacing=12,
+    )
+    return common.pagina(
+        titulo,
+        ft.Row(
+            [coluna_esquerda, coluna_direita],
+            expand=True,
+            spacing=14,
+            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+        ),
+        espacamento=14,
     )
