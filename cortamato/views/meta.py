@@ -2,10 +2,41 @@
 
 from __future__ import annotations
 
+import re
+
 import flet as ft
 
 from ..controllers.base import ErroValidacao, PermissaoNegada
 from . import common
+
+#: A base de dados devolve a hora como texto `aaaa-mm-dd hh:mm:ss`.
+_PADRAO_HORA = re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d+)?))?")
+
+
+def _minutos(hora) -> float | None:
+    """Converte a hora da chegada em minutos desde a meia-noite."""
+    if hora is None:
+        return None
+    horas = getattr(hora, "hour", None)
+    mins = getattr(hora, "minute", None)
+    if horas is not None and mins is not None:
+        segs = getattr(hora, "second", 0) or 0
+        return int(horas) * 60 + int(mins) + float(segs) / 60
+    encontrado = _PADRAO_HORA.search(str(hora))
+    if not encontrado:
+        return None
+    segs = float(encontrado.group(3) or 0)
+    return int(encontrado.group(1)) * 60 + int(encontrado.group(2)) + segs / 60
+
+
+def _hora_curta(hora) -> str:
+    """Devolve só a hora (`hh:mm`) de um instante completo."""
+    if hora is None:
+        return "—"
+    encontrado = _PADRAO_HORA.search(str(hora))
+    if not encontrado:
+        return str(hora)
+    return f"{int(encontrado.group(1)):02d}:{encontrado.group(2)}"
 
 
 def construir(app) -> ft.Control:
@@ -58,7 +89,7 @@ def construir(app) -> ft.Control:
 
     estado_ultima = (
         f"{ultima['ordem']}º — dorsal {ultima['dorsal']} · {ultima['aluno']} "
-        f"({ultima['turma'] or '—'}) às {ultima['hora']}"
+        f"({ultima['turma'] or '—'}) às {_hora_curta(ultima['hora'])}"
         if ultima else "Ainda não foram registadas chegadas."
     )
 
@@ -136,7 +167,7 @@ def construir(app) -> ft.Control:
                 item["aluno"],
                 item["turma"] or "—",
                 item["escalao"] or "—",
-                item["hora"],
+                _hora_curta(item["hora"]),
                 "QRCode" if item["metodo"] == "qr" else "Manual",
                 ft.IconButton(
                     icon=ft.Icons.EDIT,
@@ -220,14 +251,16 @@ def construir(app) -> ft.Control:
             common.tabela(
                 ["Tipo", "Dorsal", "Nome", "Turma", "Motivo", "Hora"],
                 [[item["tipo"].capitalize(), item["dorsal"], item["aluno"],
-                  item["turma"] or "—", item["motivo"] or "—", item["hora"]]
+                  item["turma"] or "—", item["motivo"] or "—",
+                  _hora_curta(item["hora"])]
                  for item in ocorrencias],
             ) if ocorrencias else common.aviso("Sem ocorrências registadas.")
         ) if not app.mov else (
             common.tabela(
                 ["Tipo", "Dorsal", "Nome", "Turma", "Motivo", "Hora"],
                 [[item["tipo"].capitalize(), item["dorsal"], item["aluno"],
-                  item["turma"] or "—", item["motivo"] or "—", item["hora"]]
+                  item["turma"] or "—", item["motivo"] or "—",
+                  _hora_curta(item["hora"])]
                  for item in ocorrencias],
             ) if ocorrencias else common.aviso("Sem ocorrências registadas.")
         ),
@@ -237,74 +270,96 @@ def construir(app) -> ft.Control:
     # ------------------------------------------------------------------
     # Gráfico de evolução das chegadas (linha acumulada)
     # ------------------------------------------------------------------
-    def minutos(hora) -> float | None:
-        """Converte a hora da chegada (datetime, time ou texto) em minutos."""
-        horas = getattr(hora, "hour", None)
-        mins = getattr(hora, "minute", None)
-        segs = getattr(hora, "second", 0) or 0
-        if horas is None:
-            partes = str(hora or "").strip().split(":")
-            if len(partes) < 2:
-                return None
-            try:
-                horas, mins = int(partes[0]), int(partes[1])
-                segs = int(float(partes[2])) if len(partes) > 2 else 0
-            except ValueError:
-                return None
-        return int(horas) * 60 + int(mins) + int(segs) / 60
-
     def rotulo_hora(minutos_totais: float) -> str:
         total = int(round(minutos_totais)) % (24 * 60)
         return f"{total // 60:02d}:{total % 60:02d}"
 
     marcados: list[tuple[float, int]] = []
     for item in chegadas:
-        momento = minutos(item.get("hora"))
+        momento = _minutos(item.get("hora"))
         if momento is not None:
             marcados.append((momento, int(item["ordem"])))
-    marcados.sort()
+    # Ordena pela ordem de chegada (e não pelo relógio), para a linha seguir
+    # a sequência real mesmo quando a prova passa da meia-noite.
+    marcados.sort(key=lambda registo: registo[1])
 
     if marcados:
-        inicio = marcados[0][0]
+        # A prova pode atravessar a meia-noite: se uma chegada for anterior à
+        # anterior, considera-se que já pertence ao dia seguinte.
+        deslocados: list[tuple[float, int]] = []
+        anterior: float | None = None
+        for momento, ordem in marcados:
+            while anterior is not None and momento < anterior - 12 * 60:
+                momento += 24 * 60
+            deslocados.append((momento, ordem))
+            anterior = momento
+
+        inicio = deslocados[0][0]
         pontos = [
-            ft.LineChartDataPoint(x=round(momento - inicio, 1), y=ordem)
-            for momento, ordem in marcados
+            ft.LineChartDataPoint(
+                x=round(momento - inicio, 1),
+                y=ordem,
+                tooltip=f"{ordem}º · {rotulo_hora(momento)}",
+            )
+            for momento, ordem in deslocados
         ]
         duracao = max(ponto.x for ponto in pontos)
-        topo = max(ordem for _momento, ordem in marcados)
-        grafico: ft.Control = ft.LineChart(
-            data_series=[
-                ft.LineChartData(
-                    data_points=pontos,
-                    stroke_width=3,
-                    color=common.VERDE,
-                    curved=True,
-                    stroke_cap_round=True,
+        topo = max(ordem for _momento, ordem in deslocados)
+        # A linha é esticada à largura do cartão (um `LineChart` sem largura
+        # ficaria com zero pixéis dentro da coluna do cartão).
+        grafico: ft.Control = ft.Row(
+            [
+                ft.LineChart(
+                    data_series=[
+                        ft.LineChartData(
+                            data_points=pontos,
+                            stroke_width=3,
+                            color=common.VERDE,
+                            curved=len(pontos) > 2,
+                            stroke_cap_round=True,
+                            point=True,
+                            below_line_bgcolor="#E8F2EA",
+                        )
+                    ],
+                    min_x=0,
+                    max_x=max(duracao, 1),
+                    min_y=0,
+                    max_y=max(topo + 1, 2),
+                    bottom_axis=ft.ChartAxis(
+                        labels=[
+                            ft.ChartAxisLabel(
+                                value=momento,
+                                label=ft.Container(
+                                    content=ft.Text(rotulo_hora(inicio + momento), size=9,
+                                                    color=common.TEXTO_SUAVE),
+                                    padding=ft.padding.only(top=6),
+                                ),
+                            )
+                            for momento in sorted(
+                                {0.0, round(duracao / 2, 1), round(duracao, 1)}
+                            )
+                        ],
+                        labels_size=26,
+                    ),
+                    left_axis=ft.ChartAxis(
+                        labels=[
+                            ft.ChartAxisLabel(
+                                value=valor,
+                                label=ft.Text(str(int(valor)), size=9,
+                                              color=common.TEXTO_SUAVE),
+                            )
+                            for valor in sorted({1, topo})
+                        ],
+                        labels_size=26,
+                    ),
+                    horizontal_grid_lines=ft.ChartGridLines(
+                        color=common.CINZA_BORDA, width=1, dash_pattern=[3, 3]
+                    ),
+                    height=170,
+                    expand=True,
                 )
             ],
-            min_x=0,
-            max_x=max(duracao, 1),
-            min_y=0,
-            max_y=max(topo, 1),
-            bottom_axis=ft.ChartAxis(
-                labels=[
-                    ft.ChartAxisLabel(
-                        value=momento,
-                        label=ft.Container(
-                            content=ft.Text(rotulo_hora(inicio + momento), size=9,
-                                            color=common.TEXTO_SUAVE),
-                            padding=ft.padding.only(top=6),
-                        ),
-                    )
-                    for momento in sorted({0.0, round(duracao / 2, 1), round(duracao, 1)})
-                ],
-                labels_size=26,
-            ),
-            left_axis=ft.ChartAxis(labels_size=26),
-            horizontal_grid_lines=ft.ChartGridLines(
-                color=common.CINZA_BORDA, width=1, dash_pattern=[3, 3]
-            ),
-            height=170,
+            spacing=0,
         )
         nota_final = common.subtitulo(
             f"{topo} chegadas em {int(round(duracao))} min "
@@ -313,6 +368,8 @@ def construir(app) -> ft.Control:
     else:
         grafico = common.vazio(
             "A evolução das chegadas aparece aqui assim que forem registadas."
+            if not chegadas else
+            "Não foi possível ler a hora das chegadas registadas."
         )
         nota_final = common.subtitulo(
             "Cada ponto da linha corresponde a uma chegada registada no funil de meta."

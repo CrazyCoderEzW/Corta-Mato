@@ -403,11 +403,19 @@ def tabela_expandida(cabecalho: list[str], linhas: list[list],
         )
 
     if not linhas:
+        # Estado vazio tratado em todas as tabelas da aplicação: em vez de uma
+        # linha solta, um ícone e uma frase que explicam a ausência de dados.
         corpo = [
             ft.Container(
-                content=ft.Text("(sem registos)", size=12, color=TEXTO_SUAVE,
-                                italic=True),
-                padding=ft.padding.symmetric(horizontal=12, vertical=14),
+                content=ft.Row(
+                    [
+                        ft.Icon(ft.Icons.INBOX_OUTLINED, size=18, color="#93A69A"),
+                        ft.Text("Sem registos para mostrar.", size=12,
+                                color=TEXTO_SUAVE, expand=True),
+                    ],
+                    spacing=10,
+                ),
+                padding=ft.padding.symmetric(horizontal=14, vertical=18),
             )
         ]
     else:

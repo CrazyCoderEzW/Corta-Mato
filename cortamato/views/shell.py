@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import threading
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -55,7 +55,17 @@ LARGURA_MENU_ENCURTADA = 76
 #: Abaixo desta largura a aplicação usa o layout de telemóvel (menu em gaveta).
 LARGURA_MOVEL = 820
 
+#: A partir desta largura o menu abre expandido; abaixo recolhe sozinho.
+LARGURA_MENU_AUTO = 1120
 
+#: Segundos de validade dos contadores do menu (a BD abre ligação por consulta).
+VALIDADE_PENDENCIAS = 60.0
+
+#: Tom discreto para o trabalho em falta no menu (nunca vermelho de notificação).
+ATENCAO = "#E7C36A"
+
+#: Chave onde se recorda, neste dispositivo, a largura escolhida para o menu.
+CHAVE_PREFERENCIA_MENU = "cortamato.menu_expandido"
 
 class Aplicacao:
     """Composição das vistas com os controladores (camada de apresentação)."""
@@ -84,19 +94,19 @@ class Aplicacao:
         self._barra: ft.Container | None = None
         self._raiz: ft.Control | None = None
         self.mov = False
-        self._botao_menu = ft.IconButton(
-            ft.Icons.MENU,
-            tooltip="Recolher menu",
-            icon_color="#D6E8DC",
-            on_click=self.alternar_menu,
-        )
-        self._botao_movel = ft.IconButton(
-            ft.Icons.MENU,
-            tooltip="Abrir menu",
-            icon_color=common.VERDE_ESCURO,
-            on_click=self.abrir_menu_movel,
-            visible=False,
-        )
+        #: Enquanto o utilizador não decidir, a largura da janela escolhe o modo.
+        self._menu_auto = True
+        #: Trabalho em falta por módulo, mostrado como badges no menu.
+        self._pendencias: dict[str, int] = {}
+        self._pendencias_total = 0
+        self._pendencias_momento = 0.0
+        self._botao_menu: ft.Container | None = None
+        self._barra_meio: ft.Container | None = None
+        self._barra_meio_movel: ft.Container | None = None
+        #: Preferência de menu lida uma vez por sessão (armazenamento local).
+        self._preferencia_menu: bool | None = None
+        self._preferencia_lida = False
+        self._botao_movel = self._criar_botao_movel()
         self.page.on_resized = self._ao_redimensionar
         self._menu_coluna = ft.Column(
             spacing=2, expand=True, scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH
@@ -162,6 +172,8 @@ class Aplicacao:
         # Garante que a aplicação arranca sempre sem sessão: o ecrã de entrada
         # é a primeira coisa que aparece.
         self.sessao.terminar()
+        # O ecrã de entrada não tem menu: os atalhos ficam desligados.
+        self.page.on_keyboard_event = None
         self.page.controls.clear()
         try:
             self.page.add(login.construir(self))
@@ -176,6 +188,8 @@ class Aplicacao:
             self.iniciar()
             return
         self.page.controls.clear()
+        # Atalhos do menu válidos em todas as páginas autenticadas.
+        self.page.on_keyboard_event = self._ao_teclar
         try:
             largura = self._largura_ecra()
             if largura:
@@ -188,6 +202,17 @@ class Aplicacao:
                 self._barra = None
                 self._raiz = ft.Stack([conteudo], expand=True)
             else:
+                # Janelas estreitas mas ainda de secretária aproveitam o espaço:
+                # o menu recolhe sozinho até o utilizador escolher outra coisa.
+                if self._menu_auto and largura:
+                    # A escolha feita noutra sessão (neste dispositivo) manda
+                    # sobre a largura da janela; sem escolha, decide a largura.
+                    preferencia = self._ler_preferencia_menu()
+                    if preferencia is None:
+                        self.menu_expandido = largura >= LARGURA_MENU_AUTO
+                    else:
+                        self.menu_expandido = preferencia
+                        self._menu_auto = False
                 self._barra = self._barra_lateral()
                 self._raiz = ft.Row(
                     [self._barra, conteudo],
@@ -240,30 +265,13 @@ class Aplicacao:
             detalhe = self._registar_erro(erro)
             conteudo = self._ecra_de_erro("Erro inesperado", detalhe)
 
-        # A página entra com um fade e um ligeiro deslize (sem alterar a
-        # estrutura do layout).
-        conteudo.opacity = 0
-        conteudo.offset = ft.Offset(0, 0.012)
-        conteudo.animate_opacity = ft.Animation(240, ft.AnimationCurve.EASE_OUT)
-        conteudo.animate_offset = ft.Animation(240, ft.AnimationCurve.EASE_OUT)
+        # A página aparece de imediato, sem transições que atrasem o ecrã.
         self.area.content = conteudo
+        self._recalcular_pendencias()
         self._atualizar_menu()
         self.fechar_menu_movel()
         if atualizar:
             self.page.update()
-        self._aparecer_conteudo(conteudo)
-
-    def _aparecer_conteudo(self, alvo: ft.Control) -> None:
-        """Faz a página entrar com um fade e um ligeiro deslize."""
-        def animar():
-            try:
-                alvo.opacity = 1
-                alvo.offset = ft.Offset(0, 0)
-                self.page.update()
-            except Exception:  # noqa: BLE001 - a animação nunca deve bloquear
-                pass
-
-        threading.Timer(0.03, animar).start()
 
     def terminar_sessao(self) -> None:
         self.auth.terminar_sessao()
@@ -288,22 +296,46 @@ class Aplicacao:
         if self.sessao.autenticado():
             self.mostrar_aplicacao(self.pagina_atual)
 
+    def _gaveta_aberta(self) -> bool:
+        """A gaveta móvel está por cima do conteúdo?"""
+        return isinstance(self._raiz, ft.Stack) and len(self._raiz.controls) > 1
+
+    def _ao_teclar(self, evento) -> None:
+        """Atalhos do menu: Ctrl+B recolhe/expande, Escape fecha a gaveta."""
+        tecla = str(getattr(evento, "key", "") or "").lower()
+        if tecla == "escape":
+            if self._gaveta_aberta():
+                self.fechar_menu_movel()
+            return
+        if tecla in ("b", "ctrl+b") and getattr(evento, "ctrl", False):
+            if self.mov:
+                if self._gaveta_aberta():
+                    self.fechar_menu_movel()
+                else:
+                    self.abrir_menu_movel()
+            else:
+                self.alternar_menu()
+
     def abrir_menu_movel(self, _evento=None) -> None:
         """Mostra a barra lateral por cima do conteúdo (telemóvel)."""
         if not self.mov or not isinstance(self._raiz, ft.Stack):
             return
-        if len(self._raiz.controls) > 1:
+        if self._gaveta_aberta():
             return
         self.menu_expandido = True
+        largura_ecra = self._largura_ecra() or LARGURA_MENU
         self._barra = ft.Container(
             content=self._conteudo_barra(),
-            width=min(LARGURA_MENU, self._largura_ecra() or LARGURA_MENU),
+            # Deixa sempre uma faixa de fundo visível para se poder tocar fora.
+            width=max(232, min(LARGURA_MENU, largura_ecra - 48)),
             gradient=ft.LinearGradient(
                 begin=ft.Alignment(-1, -1),
                 end=ft.Alignment(1, 1),
                 colors=[common.VERDE_ESCURO, common.VERDE_PROFUNDO],
             ),
             padding=ft.padding.only(top=16),
+            border_radius=ft.border_radius.only(top_right=18, bottom_right=18),
+            shadow=common.SOMBRA,
         )
         fundo = ft.Container(
             expand=True, bgcolor="#66000000", on_click=self.fechar_menu_movel
@@ -313,16 +345,20 @@ class Aplicacao:
 
     def fechar_menu_movel(self, _evento=None) -> None:
         """Fecha a gaveta do menu em telemóvel (se estiver aberta)."""
-        if isinstance(self._raiz, ft.Stack) and len(self._raiz.controls) > 1:
+        if self._gaveta_aberta():
             self._raiz.controls.pop()
             self._barra = None
             self.page.update()
 
     def alternar_menu(self, _evento=None) -> None:
-        """Recolhe/expande a barra lateral (modo "hambúrguer")."""
+        """Recolhe/expande a barra lateral (modo "hambúrguer").
+
+        Depois do primeiro clique a largura da janela deixa de decidir: a
+        escolha do utilizador passa a ser respeitada até sair da aplicação.
+        """
+        self._menu_auto = False
         self.menu_expandido = not self.menu_expandido
-        self._botao_menu.icon = ft.Icons.MENU_OPEN if not self.menu_expandido else ft.Icons.MENU
-        self._botao_menu.tooltip = "Expandir menu" if not self.menu_expandido else "Recolher menu"
+        self._guardar_preferencia_menu()
         if self._barra is not None:
             self._barra.width = LARGURA_MENU if self.menu_expandido else LARGURA_MENU_ENCURTADA
             self._barra.content = self._conteudo_barra()
@@ -341,6 +377,7 @@ class Aplicacao:
     # ------------------------------------------------------------------
     def _item_menu(self, chave: str, rotulo: str, icone) -> ft.Container:
         selecionado = chave == self.pagina_atual
+        pendentes = self._pendencias.get(chave, 0)
 
         def realcar(evento, ativo: bool = selecionado) -> None:
             """Clareia o item ao passar o rato (com transição)."""
@@ -352,17 +389,21 @@ class Aplicacao:
 
         cor_icone = common.VERDE_ESCURO if selecionado else "#9CC7AE"
         fundo_icone = common.VERDE_CLARO if selecionado else "#16FFFFFF"
+        if pendentes and not selecionado and not self.menu_expandido:
+            # Recolhido, só o tom do ícone muda (sem números nem bolhas).
+            cor_icone = ATENCAO
 
         if not self.menu_expandido:
+            emblema: ft.Control = ft.Container(
+                content=ft.Icon(icone, size=18, color=cor_icone),
+                width=36,
+                height=36,
+                border_radius=9,
+                bgcolor=fundo_icone,
+                alignment=ft.Alignment(0, 0),
+            )
             return ft.Container(
-                content=ft.Container(
-                    content=ft.Icon(icone, size=18, color=cor_icone),
-                    width=36,
-                    height=36,
-                    border_radius=9,
-                    bgcolor=fundo_icone,
-                    alignment=ft.Alignment(0, 0),
-                ),
+                content=emblema,
                 width=52,
                 height=46,
                 margin=ft.margin.symmetric(horizontal=8, vertical=2),
@@ -372,7 +413,7 @@ class Aplicacao:
                 animate=ft.Animation(140, ft.AnimationCurve.EASE_OUT),
                 on_hover=realcar,
                 ink=not selecionado,
-                tooltip=rotulo,
+                tooltip=(f"{rotulo} · {pendentes} pendência(s)" if pendentes else rotulo),
                 on_click=lambda _e, destino=chave: self.navegar(destino),
             )
 
@@ -461,19 +502,197 @@ class Aplicacao:
                 itens.append(self._item_menu(chave, rotulo, icone))
         return itens
 
-    def _atualizar_menu(self) -> None:
-        self._menu_coluna.controls = self._itens_menu()
+    def _pendencias_por_modulo(self) -> list[tuple[str, str, int, str, str]]:
+        """Trabalho em falta em cada módulo do fluxo.
 
-    def _botao_alternar(self) -> ft.Control:
-        """Botão hambúrguer com o aspeto alinhado com o resto da barra."""
-        self._botao_menu.icon_color = "#D6E8DC"
-        self._botao_menu.icon_size = 19
-        self._botao_menu.style = ft.ButtonStyle(
+        Fonte única dos números: alimenta os badges do menu e o gráfico de
+        pendências do painel de controlo.
+        """
+        resumo = self.inscricoes.resumo()
+        turmas = self.configuracoes.listar_turmas()
+        alunos = self.configuracoes.listar_alunos()
+        inscricoes = self.inscricoes.listar()
+        inscritos = {linha["aluno_id"] for linha in inscricoes}
+        ativos = [aluno for aluno in alunos if aluno.get("ativo", 1)]
+        return [
+            ("importacoes", "Importação",
+             sum(1 for turma in turmas if not (turma.get("dt_nome") or "").strip())
+             + sum(1 for aluno in ativos if not aluno.get("turma_id"))
+             + sum(1 for aluno in ativos if not aluno.get("data_nascimento")),
+             "#0E7490",
+             "turmas sem diretor de turma, alunos sem turma ou sem data de nascimento"),
+            ("inscricoes", "Inscrições",
+             sum(1 for aluno in ativos if aluno["id"] not in inscritos)
+             + sum(1 for linha in inscricoes if not linha.get("escalao_id")),
+             common.VERDE,
+             "alunos sem inscrição e inscrições sem escalão"),
+            ("partida", "Partida",
+             max(resumo["total"] - resumo["com_dorsal"], 0),
+             common.VERMELHO,
+             "inscrições ainda sem dorsal entregue"),
+            ("meta", "Meta",
+             max(resumo["com_dorsal"] - resumo["chegadas"], 0),
+             "#B07A00",
+             "participantes ainda sem chegada registada"),
+        ]
+
+    def _definir_pendencias(self, por_modulo) -> None:
+        """Guarda os números dos badges e o momento em que foram calculados."""
+        self._pendencias = {chave: valor for chave, _r, valor, _c, _n in por_modulo if valor}
+        self._pendencias_total = sum(self._pendencias.values())
+        self._pendencias_momento = time.monotonic()
+
+    def _recalcular_pendencias(self, forcar: bool = False) -> None:
+        """Recolhe os números dos badges, no máximo uma vez por minuto.
+
+        Cada consulta abre a sua própria ligação MySQL, por isso contar
+        pendências a cada clique tornaria a navegação lenta. Entre cálculos
+        reaproveita-se o último resultado; o painel de controlo atualiza a
+        cache com os números que já tem de calcular.
+
+        O menu nunca deve falhar por causa de uma estatística: sem dados (ou
+        sem ligação) mantêm-se os números anteriores.
+        """
+        if (not forcar
+                and time.monotonic() - self._pendencias_momento < VALIDADE_PENDENCIAS):
+            return
+        try:
+            por_modulo = self._pendencias_por_modulo()
+        except Exception:  # noqa: BLE001 - o menu tem de continuar a funcionar
+            # Também conta como tentativa: não se insiste a cada navegação.
+            self._pendencias_momento = time.monotonic()
+            return
+        self._definir_pendencias(por_modulo)
+
+    def _dica_menu(self) -> str:
+        """Tooltip do hambúrguer, com o total de pendências quando existe."""
+        dica = ("Recolher menu (Ctrl+B)" if self.menu_expandido
+                else "Expandir menu (Ctrl+B)")
+        if self._pendencias_total:
+            dica += f" · {self._pendencias_total} pendência(s)"
+        return dica
+
+    def _ler_preferencia_menu(self) -> bool | None:
+        """Largura de menu escolhida noutra sessão, se estiver guardada."""
+        if not self._preferencia_lida:
+            self._preferencia_lida = True
+            try:
+                valor = self.page.client_storage.get(CHAVE_PREFERENCIA_MENU)
+            except Exception:  # noqa: BLE001 - sem armazenamento local
+                valor = None
+            self._preferencia_menu = valor if isinstance(valor, bool) else None
+        return self._preferencia_menu
+
+    def _guardar_preferencia_menu(self) -> None:
+        """Recorda a escolha do utilizador neste dispositivo."""
+        self._preferencia_menu = self.menu_expandido
+        self._preferencia_lida = True
+        try:
+            self.page.client_storage.set(CHAVE_PREFERENCIA_MENU, self.menu_expandido)
+        except Exception:  # noqa: BLE001 - guardar é um extra, nunca bloqueia
+            pass
+
+    def _sincronizar_selo(self) -> None:
+        """Atualiza o sinal de pendências sem reconstruir a barra."""
+        botao = self._botao_menu
+        if botao is not None:
+            botao.tooltip = self._dica_menu()
+        # A barra do meio aquece quando há trabalho em falta.
+        if self._barra_meio is not None:
+            self._barra_meio.bgcolor = ATENCAO if self._pendencias_total else "#D6E8DC"
+        if self._barra_meio_movel is not None:
+            self._barra_meio_movel.bgcolor = (
+                ATENCAO if self._pendencias_total else common.VERDE_ESCURO
+            )
+
+    def _botao_hamburguer(self) -> ft.Control:
+        """Hambúrguer desenhado à medida, com o trabalho em falta à vista.
+
+        As três barras reagem ao cursor (a do meio encurta e o fundo acende) e
+        a barra do meio aquece quando há trabalho em falta: um clique abre a
+        lista, um olhar diz que há pendências (o total está no tooltip).
+        """
+        barras = self._barras_hamburguer("#D6E8DC")
+
+        def realcar(evento) -> None:
+            """Micro-interação: as barras mexem-se ao passar o rato."""
+            passar = str(getattr(evento, "data", "")).lower() == "true"
+            caixa.bgcolor = "#1FFFFFFF" if passar else "#12FFFFFF"
+            barras[1].width = 11 if passar else 16
+            caixa.update()
+
+        caixa = ft.Container(
+            content=ft.Column(
+                barras,
+                spacing=4,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            width=34,
+            height=34,
+            border_radius=9,
             bgcolor="#12FFFFFF",
-            shape=ft.RoundedRectangleBorder(radius=9),
-            padding=ft.padding.all(7),
+            alignment=ft.Alignment(0, 0),
+            animate=ft.Animation(160, ft.AnimationCurve.EASE_OUT),
+            on_hover=realcar,
+            on_click=lambda _e: self.alternar_menu(),
+            ink=True,
+            tooltip=self._dica_menu(),
         )
-        return self._botao_menu
+
+        self._botao_menu = caixa
+        self._barra_meio = barras[1]
+        self._barra_meio.bgcolor = ATENCAO if self._pendencias_total else "#D6E8DC"
+        return caixa
+
+    @staticmethod
+    def _barras_hamburguer(cor: str) -> list[ft.Container]:
+        """As três barras do hambúrguer, iguais em todos os tamanhos de ecrã."""
+        return [
+            ft.Container(
+                width=16,
+                height=2,
+                border_radius=1,
+                bgcolor=cor,
+                animate=ft.Animation(160, ft.AnimationCurve.EASE_OUT),
+            )
+            for _indice in range(3)
+        ]
+
+    def _criar_botao_movel(self) -> ft.Container:
+        """O mesmo hambúrguer no cabeçalho de telemóvel (abre a gaveta)."""
+        barras = self._barras_hamburguer(common.VERDE_ESCURO)
+
+        def realcar(evento) -> None:
+            passar = str(getattr(evento, "data", "")).lower() == "true"
+            caixa.bgcolor = "#EDF5EF" if passar else None
+            caixa.update()
+
+        caixa = ft.Container(
+            content=ft.Column(
+                barras,
+                spacing=4,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            width=34,
+            height=34,
+            border_radius=9,
+            alignment=ft.Alignment(0, 0),
+            animate=ft.Animation(160, ft.AnimationCurve.EASE_OUT),
+            on_hover=realcar,
+            on_click=self.abrir_menu_movel,
+            ink=True,
+            tooltip="Abrir menu",
+            visible=False,
+        )
+        self._barra_meio_movel = barras[1]
+        return caixa
+
+    def _atualizar_menu(self) -> None:
+        """Redesenha os itens com os números já em cache (sem consultas)."""
+        self._menu_coluna.controls = self._itens_menu()
+        self._sincronizar_selo()
 
     def _marca_menu(self) -> ft.Control:
         """Emblema da prova no topo da barra."""
@@ -544,21 +763,23 @@ class Aplicacao:
             topo = ft.Container(
                 content=ft.Row(
                     [
+                        ft.Text("MENU", size=9, weight=ft.FontWeight.BOLD,
+                                color="#7FB295", expand=True),
                         ft.IconButton(
                             ft.Icons.CLOSE,
                             tooltip="Fechar menu",
                             icon_color="#D6E8DC",
                             on_click=self.fechar_menu_movel,
-                        )
+                        ),
                     ],
-                    alignment=ft.MainAxisAlignment.END,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                padding=ft.padding.only(left=4, right=6, bottom=2),
+                padding=ft.padding.only(left=16, right=6, bottom=2),
             )
         else:
             topo = ft.Container(
                 content=ft.Row(
-                    [self._botao_alternar()],
+                    [self._botao_hamburguer()],
                     alignment=(
                         ft.MainAxisAlignment.END if self.menu_expandido
                         else ft.MainAxisAlignment.CENTER
@@ -1035,30 +1256,12 @@ class Aplicacao:
         # --- Pendências por módulo (gráfico de barras) -----------------
         # Cada barra agrupa as pendências do respetivo módulo. A altura do
         # gráfico (150) é a mesma do gráfico de setores ao lado.
-        inscricoes = self.inscricoes.listar()
-        inscritos_ids = {linha["aluno_id"] for linha in inscricoes}
-        alunos_ativos = [aluno for aluno in alunos if aluno.get("ativo", 1)]
-        por_modulo = [
-            ("Importação",
-             sum(1 for turma in turmas if not (turma.get("dt_nome") or "").strip())
-             + sum(1 for aluno in alunos_ativos if not aluno.get("turma_id"))
-             + sum(1 for aluno in alunos_ativos if not aluno.get("data_nascimento")),
-             "#0E7490",
-             "turmas sem diretor de turma, alunos sem turma ou sem data de nascimento"),
-            ("Inscrições",
-             sum(1 for aluno in alunos_ativos if aluno["id"] not in inscritos_ids)
-             + sum(1 for linha in inscricoes if not linha.get("escalao_id")),
-             common.VERDE,
-             "alunos sem inscrição e inscrições sem escalão"),
-            ("Partida",
-             max(resumo["total"] - resumo["com_dorsal"], 0),
-             common.VERMELHO,
-             "inscrições ainda sem dorsal entregue"),
-            ("Meta",
-             max(resumo["com_dorsal"] - resumo["chegadas"], 0),
-             "#B07A00",
-             "participantes ainda sem chegada registada"),
-        ]
+        por_modulo = self._pendencias_por_modulo()
+        # A cache do menu fica com exatamente os mesmos números, sem uma
+        # segunda ronda de consultas.
+        self._definir_pendencias(por_modulo)
+        por_modulo = [(rotulo, valor, cor, nota)
+                      for _chave, rotulo, valor, cor, nota in por_modulo]
         total_pendencias = sum(valor for _rotulo, valor, _cor, _nota in por_modulo)
         maximo = max(valor for _rotulo, valor, _cor, _nota in por_modulo)
 

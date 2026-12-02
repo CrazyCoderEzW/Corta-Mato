@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import threading
-
 import flet as ft
 
 from ..controllers.base import ErroValidacao
@@ -214,22 +212,7 @@ def construir(app) -> ft.Control:
             color="#59001A10",
             offset=ft.Offset(0, 18),
         ),
-        # Entrada suave: sobe e aparece ao abrir o ecrã.
-        opacity=0,
-        offset=ft.Offset(0, 0.05),
-        animate_opacity=ft.Animation(480, ft.AnimationCurve.EASE_OUT),
-        animate_offset=ft.Animation(480, ft.AnimationCurve.EASE_OUT),
     )
-
-    def _entrada():
-        try:
-            formulario.opacity = 1
-            formulario.offset = ft.Offset(0, 0)
-            app.page.update()
-        except Exception:  # noqa: BLE001 - a animação nunca deve bloquear o login
-            pass
-
-    threading.Timer(0.15, _entrada).start()
 
     conteudo = ft.Container(
         content=ft.Column(
